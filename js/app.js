@@ -104,6 +104,33 @@
     return { valid: true, value: trimmed };
   }
 
+  function validateIntegerStock(rawVal, label = 'Stock count', min = 0) {
+    const str = String(rawVal ?? '').trim();
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, msg: `${label} must be a whole integer (no decimals or negatives).` };
+    }
+    const n = Number(str);
+    if (!Number.isInteger(n) || n < min) {
+      return { valid: false, msg: `${label} must be an integer >= ${min}.` };
+    }
+    return { valid: true, value: n };
+  }
+
+  function validateMRPAndBuyRate(mrpRaw, buyRateRaw = 0) {
+    const mrp = Number(mrpRaw);
+    const buyRate = Number(buyRateRaw || 0);
+    if (!Number.isFinite(mrp) || mrp <= 0) {
+      return { valid: false, msg: 'MRP must be greater than 0.' };
+    }
+    if (!Number.isFinite(buyRate) || buyRate < 0) {
+      return { valid: false, msg: 'Purchase price cannot be negative.' };
+    }
+    if (buyRate > 0 && mrp < buyRate) {
+      return { valid: false, msg: `MRP (${fmtINR(mrp)}) cannot be less than purchase price (${fmtINR(buyRate)}).` };
+    }
+    return { valid: true, mrp, buyRate };
+  }
+
   // =========================================================================
   // FORMATTING & INDIAN RUPEE WORDS
   // =========================================================================
@@ -328,10 +355,24 @@
       document.getElementById('pos-autocomplete-list').classList.add('hidden');
     });
 
-    // POS Customer Autocomplete
+    // POS Customer Autocomplete (Name + 10-digit Mobile)
     const custNameInput = document.getElementById('pos-cust-name');
-    custNameInput.addEventListener('input', () => renderCustomerAutocomplete(custNameInput.value));
-    custNameInput.addEventListener('focus', () => renderCustomerAutocomplete(custNameInput.value));
+    custNameInput.addEventListener('input', () => renderCustomerAutocomplete(custNameInput.value, 'pos-cust-dropdown'));
+    custNameInput.addEventListener('focus', () => renderCustomerAutocomplete(custNameInput.value, 'pos-cust-dropdown'));
+
+    const custPhoneInput = document.getElementById('pos-cust-phone');
+    custPhoneInput.addEventListener('input', () => {
+      const val = custPhoneInput.value.trim();
+      renderCustomerAutocomplete(val, 'pos-phone-dropdown');
+      if (/^\d{10}$/.test(val)) {
+        const match = state.customers.find((c) => c.phone === val);
+        if (match) {
+          selectCustomer(match.id);
+          showToast(`Auto-filled customer: ${match.name}`, 'info');
+        }
+      }
+    });
+    custPhoneInput.addEventListener('focus', () => renderCustomerAutocomplete(custPhoneInput.value, 'pos-phone-dropdown'));
 
     // Close dropdowns on outside click
     document.addEventListener('click', (e) => {
@@ -340,6 +381,9 @@
       }
       if (!e.target.closest('#pos-cust-name') && !e.target.closest('#pos-cust-dropdown')) {
         document.getElementById('pos-cust-dropdown').classList.add('hidden');
+      }
+      if (!e.target.closest('#pos-cust-phone') && !e.target.closest('#pos-phone-dropdown')) {
+        document.getElementById('pos-phone-dropdown').classList.add('hidden');
       }
       if (!e.target.closest('#dist-supplier-name') && !e.target.closest('#dist-supplier-dropdown')) {
         document.getElementById('dist-supplier-dropdown').classList.add('hidden');
@@ -627,8 +671,9 @@
     box.classList.remove('hidden');
   }
 
-  function renderCustomerAutocomplete(query) {
-    const box = document.getElementById('pos-cust-dropdown');
+  function renderCustomerAutocomplete(query, dropdownId = 'pos-cust-dropdown') {
+    const box = document.getElementById(dropdownId);
+    if (!box) return;
     const q = (query || '').trim().toLowerCase();
     const matches = state.customers.filter((c) => {
       if (!q) return true;
@@ -659,6 +704,8 @@
     document.getElementById('pos-cust-vehicle').value = c.vehicle_no || '';
     document.getElementById('pos-cust-gstin').value = c.gstin || '';
     document.getElementById('pos-cust-dropdown').classList.add('hidden');
+    const phoneBox = document.getElementById('pos-phone-dropdown');
+    if (phoneBox) phoneBox.classList.add('hidden');
   }
 
   function addToCart(productId) {
@@ -1130,15 +1177,31 @@
       const id = inp.dataset[attr];
       const field = inp.dataset.field;
       if (!updates.has(id)) updates.set(id, {});
-      updates.get(id)[field] = Number(inp.value) || 0;
+      updates.get(id)[field] = inp.value;
     });
 
     for (const [id, vals] of updates.entries()) {
       const prod = state.products.find((p) => p.id === id);
       if (prod) {
-        prod.mrp = vals.mrp;
-        prod.gst_rate = vals.gst_rate;
-        prod.min_alert = vals.min_alert;
+        const mrpCheck = validateMRPAndBuyRate(vals.mrp, prod.buy_rate || 0);
+        if (!mrpCheck.valid) {
+          showToast(`${prod.brand} ${prod.model_name}: ${mrpCheck.msg}`, 'error');
+          return;
+        }
+        const minCheck = validateIntegerStock(vals.min_alert, `${prod.brand} ${prod.model_name} Min Alert`, 0);
+        if (!minCheck.valid) {
+          showToast(minCheck.msg, 'error');
+          return;
+        }
+      }
+    }
+
+    for (const [id, vals] of updates.entries()) {
+      const prod = state.products.find((p) => p.id === id);
+      if (prod) {
+        prod.mrp = Number(vals.mrp);
+        prod.gst_rate = Number(vals.gst_rate) || 0;
+        prod.min_alert = parseInt(vals.min_alert, 10);
         await DuttaSync.saveRecord('products', prod);
       }
     }
@@ -1147,10 +1210,21 @@
     showToast('All bulk prices & alerts updated!', 'success');
   }
 
+  function getUniqueSuppliers() {
+    const map = new Map();
+    state.purchases.forEach((p) => {
+      const name = (p.supplier_name || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (!map.has(key)) map.set(key, name);
+    });
+    return Array.from(map.values());
+  }
+
   function renderSupplierAutocomplete(query) {
     const box = document.getElementById('dist-supplier-dropdown');
     const q = (query || '').trim().toLowerCase();
-    const uniqueSuppliers = [...new Set(state.purchases.map((p) => p.supplier_name).filter(Boolean))];
+    const uniqueSuppliers = getUniqueSuppliers();
     const matches = uniqueSuppliers.filter((s) => !q || s.toLowerCase().includes(q)).slice(0, 8);
     if (matches.length === 0) {
       box.classList.add('hidden');
@@ -1198,12 +1272,35 @@
 
   async function submitDistributorLog(e) {
     e.preventDefault();
-    const supplier = document.getElementById('dist-supplier-name').value.trim();
+    const supplierRaw = document.getElementById('dist-supplier-name').value;
+    const supCheck = validateCustomerName(supplierRaw);
+    if (!supCheck.valid) {
+      showToast('Distributor / Supplier Name: ' + supCheck.msg, 'error');
+      return;
+    }
+    // Reuse canonical earlier supplier name if case-insensitive match exists
+    const existingSup = getUniqueSuppliers().find((s) => s.toLowerCase() === supCheck.value.toLowerCase());
+    const supplier = existingSup || supCheck.value;
+
     const billNo = document.getElementById('dist-bill-no').value.trim();
     const itemId = document.getElementById('dist-item-id').value;
-    const qty = parseInt(document.getElementById('dist-qty').value, 10) || 0;
-    const buyRate = Number(document.getElementById('dist-buy-rate').value) || 0;
-    const sellMrp = Number(document.getElementById('dist-sell-mrp').value) || 0;
+    const qtyCheck = validateIntegerStock(document.getElementById('dist-qty').value, 'Qty Added', 1);
+    if (!qtyCheck.valid) {
+      showToast(qtyCheck.msg, 'error');
+      return;
+    }
+    const priceCheck = validateMRPAndBuyRate(
+      document.getElementById('dist-sell-mrp').value,
+      document.getElementById('dist-buy-rate').value
+    );
+    if (!priceCheck.valid) {
+      showToast(priceCheck.msg, 'error');
+      return;
+    }
+
+    const qty = qtyCheck.value;
+    const buyRate = priceCheck.buyRate;
+    const sellMrp = priceCheck.mrp;
 
     const prod = state.products.find((p) => p.id === itemId);
     if (!prod) {
@@ -1286,22 +1383,26 @@
           </div>
         </div>
         <div id="duplicate-sku-warning" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 space-y-2"></div>
-        <div class="grid grid-cols-4 gap-2">
+        <div class="grid grid-cols-3 sm:grid-cols-5 gap-2">
           <div>
             <label class="block text-[11px] font-semibold text-slate-600 mb-1">GST %</label>
             <input id="add-gst" type="number" value="18" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
           </div>
           <div>
-            <label class="block text-[11px] font-semibold text-slate-600 mb-1">MRP (₹)</label>
-            <input id="add-mrp" type="number" step="0.01" required value="0" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Buy Rate (₹)</label>
+            <input id="add-buy-rate" type="number" step="0.01" min="0" value="0" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
           </div>
           <div>
-            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Opening Qty</label>
-            <input id="add-stock" type="number" required value="1" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">MRP (₹) *</label>
+            <input id="add-mrp" type="number" step="0.01" min="1" required value="0" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
           </div>
           <div>
-            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Min Alert</label>
-            <input id="add-min" type="number" required value="3" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Stock Qty *</label>
+            <input id="add-stock" type="number" step="1" min="0" required value="1" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Min Alert *</label>
+            <input id="add-min" type="number" step="1" min="0" required value="3" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
           </div>
         </div>
         <div id="add-warranty-wrap" class="hidden">
@@ -1521,6 +1622,25 @@
     e.preventDefault();
     if (checkDuplicateSKU()) return;
 
+    const stockCheck = validateIntegerStock(document.getElementById('add-stock').value, 'Opening Stock Qty', 0);
+    if (!stockCheck.valid) {
+      showToast(stockCheck.msg, 'error');
+      return;
+    }
+    const minCheck = validateIntegerStock(document.getElementById('add-min').value, 'Min Alert', 0);
+    if (!minCheck.valid) {
+      showToast(minCheck.msg, 'error');
+      return;
+    }
+    const priceCheck = validateMRPAndBuyRate(
+      document.getElementById('add-mrp').value,
+      document.getElementById('add-buy-rate').value
+    );
+    if (!priceCheck.valid) {
+      showToast(priceCheck.msg, 'error');
+      return;
+    }
+
     const newProd = {
       id: 'sku-' + Date.now(),
       category: document.getElementById('add-cat').value,
@@ -1529,10 +1649,10 @@
       size_spec: document.getElementById('add-size').value.trim(),
       hsn: document.getElementById('add-hsn').value.trim(),
       gst_rate: Number(document.getElementById('add-gst').value) || 0,
-      mrp: Number(document.getElementById('add-mrp').value) || 0,
-      buy_rate: 0,
-      stock: parseInt(document.getElementById('add-stock').value, 10) || 0,
-      min_alert: parseInt(document.getElementById('add-min').value, 10) || 3,
+      mrp: priceCheck.mrp,
+      buy_rate: priceCheck.buyRate,
+      stock: stockCheck.value,
+      min_alert: minCheck.value,
       warranty_months: parseInt(document.getElementById('add-warranty').value, 10) || 0
     };
     await DuttaSync.saveRecord('products', newProd);
@@ -1572,15 +1692,23 @@
     e.preventDefault();
     const p = state.products.find((x) => x.id === productId);
     if (!p) return;
-    const qty = parseInt(document.getElementById('qsi-qty').value, 10) || 0;
-    const mrp = Number(document.getElementById('qsi-mrp').value) || p.mrp;
-    p.stock = Number(p.stock || 0) + qty;
-    p.mrp = mrp;
+    const qtyCheck = validateIntegerStock(document.getElementById('qsi-qty').value, 'Add Quantity', 1);
+    if (!qtyCheck.valid) {
+      showToast(qtyCheck.msg, 'error');
+      return;
+    }
+    const priceCheck = validateMRPAndBuyRate(document.getElementById('qsi-mrp').value, p.buy_rate || 0);
+    if (!priceCheck.valid) {
+      showToast(priceCheck.msg, 'error');
+      return;
+    }
+    p.stock = Number(p.stock || 0) + qtyCheck.value;
+    p.mrp = priceCheck.mrp;
     await DuttaSync.saveRecord('products', p);
     await loadAllFromIDB();
     closeModal();
     renderAll();
-    showToast(`Added ${qty} pcs to ${p.brand} ${p.model_name}`, 'success');
+    showToast(`Added ${qtyCheck.value} pcs to ${p.brand} ${p.model_name}`, 'success');
   }
 
   // =========================================================================
