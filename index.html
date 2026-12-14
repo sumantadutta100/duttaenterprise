@@ -157,16 +157,25 @@
             <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Control Panel Dashboard</h1>
             <p class="text-xs sm:text-sm text-slate-500">Live sales, GST, stock alerts & Udhar summary</p>
           </div>
-          <button onclick="App.navigate('pos')" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold text-sm flex items-center gap-2 shadow-sm">
-            <i data-lucide="plus-circle" class="w-4 h-4"></i> New Quick Bill
-          </button>
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-xs">
+              <i data-lucide="calendar" class="w-4 h-4 text-slate-500 shrink-0"></i>
+              <input id="dash-date-picker" type="date" class="text-xs sm:text-sm font-semibold text-slate-800 bg-transparent outline-none" />
+              <button id="dash-date-today-btn" type="button" class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold">
+                Today
+              </button>
+            </div>
+            <button onclick="App.navigate('pos')" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold text-sm flex items-center gap-2 shadow-sm">
+              <i data-lucide="plus-circle" class="w-4 h-4"></i> New Quick Bill
+            </button>
+          </div>
         </div>
 
         <!-- KPI Cards -->
         <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
             <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
-              Today's Sales <i data-lucide="indian-rupee" class="w-4 h-4 text-emerald-600"></i>
+              <span id="kpi-day-label">Today's Sales</span> <i data-lucide="indian-rupee" class="w-4 h-4 text-emerald-600"></i>
             </div>
             <div id="kpi-today-sales" class="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">₹0</div>
             <div id="kpi-today-count" class="text-[11px] text-slate-400 mt-0.5">0 bills today</div>

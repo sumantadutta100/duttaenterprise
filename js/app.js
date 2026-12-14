@@ -380,6 +380,18 @@
     distItem.addEventListener('focus', () => renderDistItemAutocomplete(distItem.value));
 
     // Filters
+    const dashDatePicker = document.getElementById('dash-date-picker');
+    if (dashDatePicker) {
+      if (!dashDatePicker.value) dashDatePicker.value = getLocalDateStr();
+      dashDatePicker.addEventListener('change', renderDashboard);
+    }
+    const dashTodayBtn = document.getElementById('dash-date-today-btn');
+    if (dashTodayBtn) {
+      dashTodayBtn.addEventListener('click', () => {
+        if (dashDatePicker) dashDatePicker.value = getLocalDateStr();
+        renderDashboard();
+      });
+    }
     document.getElementById('stock-filter-search').addEventListener('input', renderStock);
     document.getElementById('stock-filter-category').addEventListener('change', renderStock);
     document.getElementById('khata-search').addEventListener('input', renderKhata);
@@ -431,48 +443,63 @@
   }
 
   // =========================================================================
-  // SCREEN 1: DASHBOARD
+  // SCREEN 1: DASHBOARD (DAYWISE SUMMARY)
   // =========================================================================
-  function renderDashboard() {
-    const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
-    const monthStr = now.toISOString().slice(0, 7);
+  function getLocalDateStr(dateObj = new Date()) {
+    const d = new Date(dateObj);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
 
-    let todaySales = 0, todayCount = 0;
+  function renderDashboard() {
+    const todayStr = getLocalDateStr();
+    const picker = document.getElementById('dash-date-picker');
+    if (picker && !picker.value) picker.value = todayStr;
+    const selectedDate = (picker && picker.value) || todayStr;
+    const selectedMonth = selectedDate.slice(0, 7);
+    const isToday = selectedDate === todayStr;
+
+    let daySales = 0, dayCount = 0, dayGST = 0;
     let monthSales = 0, monthGST = 0;
     const payBreakdown = { 'Cash': 0, 'UPI': 0, 'Card': 0, 'Credit / Udhar': 0 };
     const catSales = {};
+    const dayInvoices = [];
 
     state.invoices.forEach((inv) => {
-      const dStr = (inv.date_iso || '').slice(0, 10);
-      const mStr = (inv.date_iso || '').slice(0, 7);
+      const dStr = inv.date_iso ? getLocalDateStr(inv.date_iso) : '';
+      const mStr = dStr.slice(0, 7);
       const net = Number(inv.net_payable || 0);
       const gst = Number(inv.cgst_total || 0) + Number(inv.sgst_total || 0) + Number(inv.igst_total || 0);
 
-      if (dStr === todayStr) {
-        todaySales += net;
-        todayCount++;
+      if (dStr === selectedDate) {
+        daySales += net;
+        dayGST += gst;
+        dayCount++;
+        dayInvoices.push(inv);
+
+        const mode = inv.payment_mode || 'Cash';
+        payBreakdown[mode] = (payBreakdown[mode] || 0) + net;
+
+        (inv.items || []).forEach((it) => {
+          const cat = it.category || 'Other';
+          catSales[cat] = (catSales[cat] || 0) + Number(it.line_total || 0);
+        });
       }
-      if (mStr === monthStr) {
+      if (mStr === selectedMonth) {
         monthSales += net;
         monthGST += gst;
       }
-
-      const mode = inv.payment_mode || 'Cash';
-      payBreakdown[mode] = (payBreakdown[mode] || 0) + net;
-
-      (inv.items || []).forEach((it) => {
-        const cat = it.category || 'Other';
-        catSales[cat] = (catSales[cat] || 0) + Number(it.line_total || 0);
-      });
     });
 
     const udharCustomers = state.customers.filter((c) => Number(c.balance_due || 0) > 0);
     const totalUdhar = udharCustomers.reduce((s, c) => s + Number(c.balance_due || 0), 0);
     const lowStockItems = state.products.filter((p) => Number(p.stock) <= Number(p.min_alert));
 
-    document.getElementById('kpi-today-sales').textContent = fmtINR(todaySales);
-    document.getElementById('kpi-today-count').textContent = `${todayCount} bill${todayCount === 1 ? '' : 's'} today`;
+    document.getElementById('kpi-day-label').textContent = isToday ? "Today's Sales" : `Sales (${fmtDate(selectedDate)})`;
+    document.getElementById('kpi-today-sales').textContent = fmtINR(daySales);
+    document.getElementById('kpi-today-count').textContent = `${dayCount} bill${dayCount === 1 ? '' : 's'} • GST ${fmtINR(dayGST)}`;
     document.getElementById('kpi-month-sales').textContent = fmtINR(monthSales);
     document.getElementById('kpi-month-gst').textContent = `GST: ${fmtINR(monthGST)}`;
     document.getElementById('kpi-udhar-pending').textContent = fmtINR(totalUdhar);
@@ -533,8 +560,8 @@
         `).join('')
       : '<div class="text-xs text-emerald-600 font-medium py-4 text-center">All SKUs are well-stocked!</div>';
 
-    // Recent Invoices
-    const recent = state.invoices.slice(0, 6);
+    // Daywise Invoices
+    const recent = dayInvoices.slice(0, 10);
     document.getElementById('dash-recent-invoices').innerHTML = recent.length
       ? recent.map((inv) => `
           <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
@@ -548,7 +575,7 @@
             </div>
           </div>
         `).join('')
-      : '<div class="text-xs text-slate-400 py-4 text-center">No invoices yet.</div>';
+      : `<div class="text-xs text-slate-400 py-4 text-center">No invoices on ${isToday ? 'today' : fmtDate(selectedDate)}.</div>`;
   }
 
   // =========================================================================
