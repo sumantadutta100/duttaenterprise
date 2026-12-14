@@ -26,8 +26,8 @@ INSERT INTO shop_settings (
   'default',
   'M/S DUTTA ENTERPRISE',
   '19CTHPD7177B1ZN',
-  '9733046215',
-  'Bohar, Memari, Purba Bardhaman, West Bengal - 713146',
+  '9564449068',
+  'Bohar, Memari, Purba Bardhaman, West Bengal - 713422',
   'West Bengal',
   '19',
   'DE',
@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS products (
   stock INTEGER NOT NULL DEFAULT 0,
   min_alert INTEGER NOT NULL DEFAULT 3,
   warranty_months INTEGER NOT NULL DEFAULT 0,
+  supplier_name TEXT DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -60,6 +61,8 @@ CREATE TABLE IF NOT EXISTS customers (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   phone TEXT NOT NULL UNIQUE,
+  email TEXT DEFAULT '',
+  address TEXT DEFAULT '',
   vehicle_no TEXT DEFAULT '',
   gstin TEXT DEFAULT '',
   total_billed NUMERIC(12,2) NOT NULL DEFAULT 0,

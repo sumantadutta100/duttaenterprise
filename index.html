@@ -3,15 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" content="#ffffff" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>M/S DUTTA ENTERPRISE — GST Billing & Stock Control</title>
 
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -22,13 +25,56 @@
       --sab: env(safe-area-inset-bottom, 0px);
     }
     body {
-      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background-color: #f1f5f9;
+      font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: #f6f8fb;
       color: #0f172a;
       -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
     }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Clean Light Auto-Size Data Table (Streamlit-style) */
+    .dt-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .dt-table th, .dt-table td {
+      white-space: nowrap;
+      padding: 8px 12px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    @media (max-width: 640px) {
+      .dt-table {
+        font-size: 11px;
+      }
+      .dt-table th, .dt-table td {
+        padding: 6px 8px;
+      }
+    }
+    .dt-table thead th {
+      background: #f8fafc;
+      color: #475569;
+      font-weight: 600;
+      font-size: 11px;
+      border-bottom: 1px solid #cbd5e1;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .dt-table thead th.sortable {
+      cursor: pointer;
+      user-select: none;
+    }
+    .dt-table thead th.sortable:hover {
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+    .dt-table tbody tr:hover {
+      background-color: #f8fafc;
+    }
 
     /* Print Styles for A5 and A4 */
     #print-area { display: none; }
@@ -73,58 +119,61 @@
   <!-- ===================================================================== -->
   <div id="app-shell" class="min-h-screen flex flex-col">
 
-    <!-- Top Header + Desktop Navigation -->
-    <header class="bg-slate-900 text-white sticky top-0 z-40 shadow-md">
+    <!-- Top Header + Desktop Navigation (Eye-Friendly Light Glass) -->
+    <header class="bg-white/95 backdrop-blur-md text-slate-900 border-b border-slate-200/90 sticky top-0 z-40 shadow-[0_1px_10px_rgba(15,23,42,0.04)]">
       <div class="max-w-7xl mx-auto px-3 sm:px-6">
-        <div class="flex items-center justify-between h-14 sm:h-16 gap-3">
+        <div class="flex items-center justify-between h-14 sm:h-16 gap-2 sm:gap-3">
           <!-- Brand -->
           <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-9 h-9 rounded-lg bg-amber-500 text-slate-900 font-black flex items-center justify-center shrink-0 shadow">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-amber-500 text-slate-950 font-black flex items-center justify-center shrink-0 shadow-sm">
               DE
             </div>
             <div class="min-w-0">
-              <div id="hdr-shop-name" class="font-bold text-sm sm:text-base tracking-tight truncate">M/S DUTTA ENTERPRISE</div>
-              <div class="text-[11px] text-slate-300 truncate">
-                GSTIN: <span id="hdr-gstin">19CTHPD7177B1ZN</span>
+              <div id="hdr-shop-name" class="font-extrabold text-sm sm:text-base tracking-tight text-slate-900 truncate">M/S DUTTA ENTERPRISE</div>
+              <div class="text-[11px] text-slate-500 truncate font-medium">
+                GSTIN: <span id="hdr-gstin" class="text-slate-700">19CTHPD7177B1ZN</span>
               </div>
             </div>
           </div>
 
           <!-- Desktop 7-Screen Top Nav -->
           <nav id="desktop-nav" class="hidden lg:flex items-center gap-1">
-            <button data-nav="dashboard" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+            <button data-nav="dashboard" class="nav-btn px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
               <i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard
             </button>
-            <button data-nav="pos" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+            <button data-nav="pos" class="nav-btn px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
               <i data-lucide="receipt" class="w-4 h-4"></i> Quick Bill
             </button>
-            <button data-nav="stock" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
-              <i data-lucide="boxes" class="w-4 h-4"></i> Stock & Price
+            <button data-nav="stock" class="nav-btn px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="boxes" class="w-4 h-4"></i> Stock &amp; Price
             </button>
-            <button data-nav="khata" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+            <button data-nav="khata" class="nav-btn px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
               <i data-lucide="book-open" class="w-4 h-4"></i> Udhar Khata
             </button>
-            <button data-nav="invoices" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+            <button data-nav="invoices" class="nav-btn px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
               <i data-lucide="file-text" class="w-4 h-4"></i> Invoices
             </button>
-            <button data-nav="warranty" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+            <button data-nav="directory" class="nav-btn px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="users" class="w-4 h-4"></i> Party DB
+            </button>
+            <button data-nav="warranty" class="nav-btn px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
               <i data-lucide="shield-check" class="w-4 h-4"></i> Warranty
             </button>
-            <button data-nav="settings" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
-              <i data-lucide="settings" class="w-4 h-4"></i> Shop & Backup
+            <button data-nav="settings" class="nav-btn px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="settings" class="w-4 h-4"></i> Shop &amp; Backup
             </button>
           </nav>
 
           <!-- Status & Sync Controls -->
           <div class="flex items-center gap-2 shrink-0">
-            <button id="btn-install-pwa" class="hidden px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-bold flex items-center gap-1">
+            <button id="btn-install-pwa" class="hidden px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-bold flex items-center gap-1 shadow-xs">
               <i data-lucide="download" class="w-3.5 h-3.5"></i>
               <span class="hidden sm:inline">Install App</span>
             </button>
-            <button id="btn-sync-now" title="Sync with Cloud" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium flex items-center gap-1.5">
-              <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <button id="btn-sync-now" title="Sync with Cloud" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition">
+              <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
               <span id="sync-label" class="hidden sm:inline">Offline Ready</span>
-              <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-slate-300"></i>
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-slate-500"></i>
             </button>
           </div>
         </div>
@@ -150,7 +199,7 @@
     </div>
 
     <!-- Main Content Container -->
-    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6">
+    <main class="flex-1 max-w-7xl w-full min-w-0 mx-auto px-3 sm:px-6 py-4 sm:py-6">
 
       <!-- =============================================================== -->
       <!-- SCREEN 1: DASHBOARD                                             -->
@@ -175,6 +224,15 @@
           </div>
         </div>
 
+        <!-- Dashboard Sub-Tabs -->
+        <div class="flex gap-2 border-b border-slate-200 pb-2 overflow-x-auto no-scrollbar">
+          <button data-dash-tab="overview" class="dash-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0">Overview</button>
+          <button data-dash-tab="pnl" class="dash-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0 flex items-center gap-1.5">
+            <i data-lucide="trending-up" class="w-3.5 h-3.5 text-emerald-600"></i> Profit &amp; Loss
+          </button>
+        </div>
+
+        <div id="dash-view-overview" class="space-y-5">
         <!-- KPI Cards -->
         <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
@@ -258,6 +316,75 @@
               <button onclick="App.navigate('invoices')" class="text-xs font-semibold text-blue-600 hover:underline">View All →</button>
             </div>
             <div id="dash-recent-invoices" class="space-y-2 max-h-72 overflow-y-auto"></div>
+          </div>
+        </div>
+        </div>
+
+        <!-- Dashboard Tab 2: Profit & Loss -->
+        <div id="dash-view-pnl" class="hidden space-y-4">
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
+                <span id="pnl-day-label">Day Net Profit / Loss</span> <i data-lucide="indian-rupee" class="w-4 h-4 text-emerald-600"></i>
+              </div>
+              <div id="pnl-day-net" class="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-1">₹0.00</div>
+              <div id="pnl-day-margin" class="text-[11px] text-slate-500 mt-0.5">Margin: 0%</div>
+            </div>
+
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
+                Day Sales vs Cost <i data-lucide="scale" class="w-4 h-4 text-blue-600"></i>
+              </div>
+              <div id="pnl-day-sales" class="text-base sm:text-lg font-extrabold text-slate-900 mt-1">Sales: ₹0</div>
+              <div id="pnl-day-cost" class="text-[11px] text-slate-500 mt-0.5">Cost: ₹0 • GST: ₹0</div>
+            </div>
+
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
+                Monthly Net Profit / Loss <i data-lucide="trending-up" class="w-4 h-4 text-emerald-600"></i>
+              </div>
+              <div id="pnl-month-net" class="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-1">₹0.00</div>
+              <div id="pnl-month-margin" class="text-[11px] text-slate-500 mt-0.5">Margin: 0%</div>
+            </div>
+
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
+                Monthly Sales vs Cost <i data-lucide="bar-chart-2" class="w-4 h-4 text-purple-600"></i>
+              </div>
+              <div id="pnl-month-sales" class="text-base sm:text-lg font-extrabold text-slate-900 mt-1">Sales: ₹0</div>
+              <div id="pnl-month-cost" class="text-[11px] text-slate-500 mt-0.5">Cost: ₹0 • GST: ₹0</div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-2xl border border-slate-200">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-bold text-slate-700">P&amp;L Period:</span>
+              <select id="pnl-period-select" onchange="App.renderProfitLoss()" class="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold bg-slate-50">
+                <option value="day">Selected Day</option>
+                <option value="month" selected>Selected Month</option>
+              </select>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" onclick="App.exportPnLExcel()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1">
+                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel
+              </button>
+              <button type="button" onclick="App.printPnLPDF()" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1">
+                <i data-lucide="printer" class="w-3.5 h-3.5"></i> Print / PDF
+              </button>
+              <button type="button" onclick="App.exportPnLCSV()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold">
+                CSV
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+            <div class="px-4 py-2.5 border-b border-slate-200 font-bold text-xs sm:text-sm text-slate-800">Category-wise Profit &amp; Loss</div>
+            <div id="pnl-category-table"></div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+            <div class="px-4 py-2.5 border-b border-slate-200 font-bold text-xs sm:text-sm text-slate-800">Item-wise Profit &amp; Loss</div>
+            <div id="pnl-item-table"></div>
           </div>
         </div>
       </section>
@@ -389,10 +516,10 @@
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1.5">Payment Mode</label>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="pos-payment-modes">
-                  <button type="button" data-pay="Cash" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-slate-900 text-white border-slate-900">Cash</button>
-                  <button type="button" data-pay="UPI" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-white text-slate-700 border-slate-300">UPI</button>
-                  <button type="button" data-pay="Card" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-white text-slate-700 border-slate-300">Card</button>
-                  <button type="button" data-pay="Credit / Udhar" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-white text-slate-700 border-slate-300">Credit / Udhar</button>
+                  <button type="button" data-pay="Cash" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-emerald-600 text-white border-emerald-600 shadow-xs">Cash</button>
+                  <button type="button" data-pay="UPI" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100">UPI</button>
+                  <button type="button" data-pay="Card" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100">Card</button>
+                  <button type="button" data-pay="Credit / Udhar" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100">Credit / Udhar</button>
                 </div>
               </div>
 
@@ -439,20 +566,26 @@
 
         <!-- 3 Sub-View Tabs -->
         <div class="flex gap-2 border-b border-slate-200 pb-2 overflow-x-auto no-scrollbar">
-          <button data-stock-tab="cards" class="stock-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0">Inventory Cards</button>
+          <button data-stock-tab="cards" class="stock-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0">Inventory Table</button>
           <button data-stock-tab="bulk" class="stock-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">Bulk Price Editor</button>
           <button data-stock-tab="distributor" class="stock-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">Distributor Log</button>
         </div>
 
-        <!-- Sub-view 1: Inventory Cards -->
+        <!-- Sub-view 1: Inventory Data Table -->
         <div id="stock-view-cards" class="space-y-3">
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <input id="stock-filter-search" type="text" placeholder="Filter by brand, model, size, HSN..." class="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-amber-500" />
+            <div class="flex items-center gap-1 bg-white px-2.5 py-1.5 rounded-xl border border-slate-300">
+              <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+              <input id="stock-date-filter" type="date" title="Filter by Updated Date" class="text-xs font-semibold text-slate-800 bg-transparent outline-none" />
+              <button type="button" onclick="App.clearStockDate()" title="Clear Date Filter" class="text-[11px] font-bold text-slate-400 hover:text-slate-700 px-1">&times;</button>
+            </div>
             <select id="stock-filter-category" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium">
               <option value="ALL">All Categories</option>
             </select>
           </div>
-          <div id="stock-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+          <div id="stock-cards-grid" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto"></div>
+          <div id="stock-pagination" class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600"></div>
         </div>
 
         <!-- Sub-view 2: Bulk Price Editor -->
@@ -540,12 +673,29 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Customer Udhar Khata</h1>
-            <p class="text-xs sm:text-sm text-slate-500">Grouped credit ledger, partial/full payments & WhatsApp reminders</p>
+            <p class="text-xs sm:text-sm text-slate-500">Table view sorted by latest Date (DESC) • Print &amp; Export ready</p>
           </div>
-          <input id="khata-search" type="text" placeholder="Search customer name or phone..." class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm w-full sm:w-64 outline-none focus:ring-2 focus:ring-amber-500" />
+          <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <input id="khata-search" type="text" placeholder="Search name, phone, order ID..." class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm flex-1 sm:w-52 outline-none focus:ring-2 focus:ring-amber-500" />
+            <div class="flex items-center gap-1 bg-white px-2.5 py-1.5 rounded-xl border border-slate-300">
+              <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+              <input id="khata-date-filter" type="date" title="Filter by Date" class="text-xs font-semibold text-slate-800 bg-transparent outline-none" />
+              <button type="button" onclick="App.clearKhataDate()" title="Clear Date Filter" class="text-[11px] font-bold text-slate-400 hover:text-slate-700 px-1">&times;</button>
+            </div>
+            <button onclick="App.exportKhataExcel()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1">
+              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel
+            </button>
+            <button onclick="App.printKhataPDF()" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1">
+              <i data-lucide="printer" class="w-3.5 h-3.5"></i> Print / PDF
+            </button>
+            <button onclick="App.exportKhataCSV()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs">
+              CSV
+            </button>
+          </div>
         </div>
 
-        <div id="khata-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+        <div id="khata-list" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto"></div>
+        <div id="khata-pagination" class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600"></div>
       </section>
 
       <!-- =============================================================== -->
@@ -555,15 +705,28 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Invoices Register</h1>
-            <p class="text-xs sm:text-sm text-slate-500">Search bills, print A5/A4 tax invoices, share on WhatsApp, or export GST CSV</p>
+            <p class="text-xs sm:text-sm text-slate-500">Table view sorted by Date (DESC) • Print A5/A4, WhatsApp, or export Excel/GST CSV</p>
           </div>
-          <button onclick="App.exportGSTCSV()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5">
-            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Export GST CSV
-          </button>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button onclick="App.exportInvoicesExcel()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1">
+              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel
+            </button>
+            <button onclick="App.printInvoicesPDF()" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1">
+              <i data-lucide="printer" class="w-3.5 h-3.5"></i> Print / PDF
+            </button>
+            <button onclick="App.exportGSTCSV()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs flex items-center gap-1">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i> GST CSV
+            </button>
+          </div>
         </div>
 
-        <div class="flex flex-wrap gap-2">
-          <input id="invoice-search" type="text" placeholder="Search by Invoice No, Customer, Phone, Vehicle..." class="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-amber-500" />
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="invoice-search" type="text" placeholder="Search by Invoice No, Customer, Phone, Vehicle..." class="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-amber-500" />
+          <div class="flex items-center gap-1 bg-white px-2.5 py-1.5 rounded-xl border border-slate-300">
+            <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+            <input id="invoice-date-filter" type="date" title="Filter by Date" class="text-xs font-semibold text-slate-800 bg-transparent outline-none" />
+            <button type="button" onclick="App.clearInvoiceDate()" title="Clear Date Filter" class="text-[11px] font-bold text-slate-400 hover:text-slate-700 px-1">&times;</button>
+          </div>
           <select id="invoice-status-filter" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium">
             <option value="ALL">All Status</option>
             <option value="Paid">Paid</option>
@@ -571,7 +734,52 @@
           </select>
         </div>
 
-        <div id="invoices-list" class="space-y-3"></div>
+        <div id="invoices-list" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto"></div>
+        <div id="invoice-pagination" class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600"></div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- SCREEN 5B: CUSTOMER & DISTRIBUTOR DATABASE SHEET                -->
+      <!-- =============================================================== -->
+      <section id="screen-directory" class="screen-section hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Customer &amp; Distributor Database</h1>
+            <p class="text-xs sm:text-sm text-slate-500">Separate Customer &amp; Distributor tabs with Email ID • Excel, Print / PDF &amp; CSV</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button onclick="App.openRegisterPartyModal()" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold text-xs flex items-center gap-1">
+              <i data-lucide="user-plus" class="w-3.5 h-3.5"></i> Add New
+            </button>
+            <button onclick="App.exportDirectoryExcel()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1">
+              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel
+            </button>
+            <button onclick="App.printDirectoryPDF()" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1">
+              <i data-lucide="printer" class="w-3.5 h-3.5"></i> Print / PDF
+            </button>
+            <button onclick="App.exportDirectoryCSV()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs flex items-center gap-1">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i> CSV
+            </button>
+          </div>
+        </div>
+
+        <!-- Two Separate Tabs: Customers | Distributors / Suppliers -->
+        <div class="flex gap-2 border-b border-slate-200 pb-2 overflow-x-auto no-scrollbar">
+          <button data-dir-tab="Customer" class="dir-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0">Customers</button>
+          <button data-dir-tab="Distributor" class="dir-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">Distributors / Suppliers</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="dir-search" type="text" placeholder="Search Name, Mobile, Email ID, Vehicle, GSTIN..." class="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-amber-500" />
+          <div class="flex items-center gap-1 bg-white px-2.5 py-1.5 rounded-xl border border-slate-300">
+            <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+            <input id="dir-date-filter" type="date" title="Filter by Date" class="text-xs font-semibold text-slate-800 bg-transparent outline-none" />
+            <button type="button" onclick="App.clearDirectoryDate()" title="Clear Date Filter" class="text-[11px] font-bold text-slate-400 hover:text-slate-700 px-1">&times;</button>
+          </div>
+        </div>
+
+        <div id="dir-list" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto"></div>
+        <div id="dir-pagination" class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600"></div>
       </section>
 
       <!-- =============================================================== -->
@@ -697,34 +905,38 @@
       </section>
     </main>
 
-    <!-- Mobile 7-Tab Bottom Bar -->
-    <nav id="mobile-nav" class="lg:hidden fixed bottom-0 left-0 right-0 bg-slate-900 text-slate-300 border-t border-slate-800 z-40 pb-[var(--sab)]">
-      <div class="grid grid-cols-7 h-16">
-        <button data-nav="dashboard" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+    <!-- Mobile Bottom Bar (Eye-Friendly Frosted Light) -->
+    <nav id="mobile-nav" class="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md text-slate-500 border-t border-slate-200 shadow-[0_-4px_20px_rgba(15,23,42,0.06)] z-40 pb-[var(--sab)]">
+      <div class="grid grid-cols-8 h-16 px-0.5 py-1 gap-0.5">
+        <button data-nav="dashboard" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[9px] font-medium">
           <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
           <span>Home</span>
         </button>
-        <button data-nav="pos" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+        <button data-nav="pos" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[9px] font-medium">
           <i data-lucide="receipt" class="w-4 h-4"></i>
           <span>Bill</span>
         </button>
-        <button data-nav="stock" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+        <button data-nav="stock" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[9px] font-medium">
           <i data-lucide="boxes" class="w-4 h-4"></i>
           <span>Stock</span>
         </button>
-        <button data-nav="khata" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+        <button data-nav="khata" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[9px] font-medium">
           <i data-lucide="book-open" class="w-4 h-4"></i>
           <span>Khata</span>
         </button>
-        <button data-nav="invoices" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+        <button data-nav="invoices" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[9px] font-medium">
           <i data-lucide="file-text" class="w-4 h-4"></i>
           <span>Bills</span>
         </button>
-        <button data-nav="warranty" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+        <button data-nav="directory" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[9px] font-medium">
+          <i data-lucide="users" class="w-4 h-4"></i>
+          <span>Party</span>
+        </button>
+        <button data-nav="warranty" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[9px] font-medium">
           <i data-lucide="shield-check" class="w-4 h-4"></i>
           <span>Warr</span>
         </button>
-        <button data-nav="settings" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+        <button data-nav="settings" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[9px] font-medium">
           <i data-lucide="settings" class="w-4 h-4"></i>
           <span>Shop</span>
         </button>
@@ -733,10 +945,10 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- MODALS BACKDROP                                                       -->
+  <!-- MODALS BACKDROP (Bottom-sheet on Mobile, Centered on Desktop)         -->
   <!-- ===================================================================== -->
-  <div id="modal-backdrop" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-    <div id="modal-content" class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6"></div>
+  <div id="modal-backdrop" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
+    <div id="modal-content" class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-6"></div>
   </div>
 
   <!-- ===================================================================== -->

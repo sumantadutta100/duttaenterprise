@@ -52,6 +52,7 @@
   // =========================================================================
   const state = {
     currentScreen: 'dashboard',
+    dashSubView: 'overview',
     stockSubView: 'cards',
     shop: { ...DEFAULT_SHOP },
     products: [],
@@ -61,6 +62,23 @@
     purchases: [],
     cart: [],
     paymentMode: 'Cash',
+    stockPage: 1,
+    stockPageSize: 25,
+    stockSortBy: 'updated_at',
+    stockSortDir: 'desc',
+    khataPage: 1,
+    khataPageSize: 25,
+    khataSortBy: 'date',
+    khataSortDir: 'desc',
+    invoicePage: 1,
+    invoicePageSize: 25,
+    invoiceSortBy: 'date',
+    invoiceSortDir: 'desc',
+    dirSubTab: 'Customer',
+    dirPage: 1,
+    dirPageSize: 25,
+    dirSortBy: 'date',
+    dirSortDir: 'desc',
     deferredInstallPrompt: null
   };
 
@@ -131,6 +149,72 @@
     return { valid: true, mrp, buyRate };
   }
 
+  function validateEmail(email) {
+    const trimmed = (email || '').trim().toLowerCase();
+    if (!trimmed) return { valid: true, value: '' };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      return { valid: false, msg: 'Enter a valid Email ID (e.g. name@example.com).' };
+    }
+    return { valid: true, value: trimmed };
+  }
+
+  function getNextPartyId(prefix, existingIds = []) {
+    const set = new Set(existingIds.map((x) => String(x || '').toUpperCase().replace(/-/g, '')));
+    let seq = 1;
+    let candidate = `${prefix}${String(seq).padStart(4, '0')}`;
+    while (set.has(candidate)) {
+      seq++;
+      candidate = `${prefix}${String(seq).padStart(4, '0')}`;
+    }
+    return candidate;
+  }
+
+  function validateUniqueParty({ type, excludeId = '', name = '', phone = '', email = '', gstin = '' }) {
+    const cleanName = (name || '').trim().toLowerCase();
+    const cleanPhone = (phone || '').trim();
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanGstin = (gstin || '').trim().toUpperCase();
+
+    // Check against ALL Customers
+    for (const c of state.customers) {
+      if (type === 'Customer' && c.id === excludeId) continue;
+      if (cleanPhone && c.phone === cleanPhone) {
+        return { valid: false, msg: `Customer already registered with this Mobile No (${cleanPhone} — ${c.name}).` };
+      }
+      if (cleanEmail && (c.email || '').trim().toLowerCase() === cleanEmail) {
+        return { valid: false, msg: `Customer already registered with this Email ID (${cleanEmail} — ${c.name}).` };
+      }
+      if (cleanGstin && (c.gstin || '').trim().toUpperCase() === cleanGstin) {
+        return { valid: false, msg: `Customer already registered with this GSTIN (${cleanGstin} — ${c.name}).` };
+      }
+      if (type === 'Customer' && cleanName && (c.name || '').trim().toLowerCase() === cleanName) {
+        return { valid: false, msg: `Customer already registered with this Name ("${c.name}" — ${c.phone}).` };
+      }
+    }
+
+    // Check against ALL Distributors / Suppliers
+    const meta = getDistributorsMeta();
+    const supNames = getUniqueSuppliers();
+    for (const sName of supNames) {
+      const key = sName.toLowerCase();
+      if (type === 'Distributor' && key === excludeId) continue;
+      const m = meta[key] || {};
+      if (type === 'Distributor' && cleanName && key === cleanName) {
+        return { valid: false, msg: `Distributor already registered with this Name ("${sName}").` };
+      }
+      if (cleanPhone && m.phone === cleanPhone) {
+        return { valid: false, msg: `Distributor already registered with this Mobile No (${cleanPhone} — ${sName}).` };
+      }
+      if (cleanEmail && (m.email || '').trim().toLowerCase() === cleanEmail) {
+        return { valid: false, msg: `Distributor already registered with this Email ID (${cleanEmail} — ${sName}).` };
+      }
+      if (cleanGstin && (m.gstin || '').trim().toUpperCase() === cleanGstin) {
+        return { valid: false, msg: `Distributor already registered with this GSTIN (${cleanGstin} — ${sName}).` };
+      }
+    }
+    return { valid: true };
+  }
+
   // =========================================================================
   // FORMATTING & INDIAN RUPEE WORDS
   // =========================================================================
@@ -148,10 +232,28 @@
     return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  const IST_TIMEZONE = 'Asia/Kolkata';
+
   function fmtDate(iso) {
     if (!iso) return '-';
     const d = new Date(iso);
-    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    if (isNaN(d.getTime())) return '-';
+    return d.toLocaleDateString('en-IN', {
+      timeZone: IST_TIMEZONE,
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+  }
+
+  function fmtDateTimeIST(dateInput = new Date()) {
+    const d = new Date(dateInput);
+    if (isNaN(d.getTime())) return '-';
+    return d.toLocaleString('en-IN', {
+      timeZone: IST_TIMEZONE,
+      dateStyle: 'medium',
+      timeStyle: 'short'
+    }) + ' IST';
   }
 
   function numberToIndianWords(amount) {
@@ -185,6 +287,31 @@
     if (rest) parts.push(threeDigits(rest));
 
     return parts.join(' ') + ' Rupees Only';
+  }
+
+  const activeLocks = new Set();
+
+  async function withActionLock(key, asyncFn) {
+    if (activeLocks.has(key)) return;
+    activeLocks.add(key);
+    try {
+      return await asyncFn();
+    } finally {
+      activeLocks.delete(key);
+    }
+  }
+
+  async function withFormLock(formEl, key, asyncFn) {
+    if (activeLocks.has(key)) return;
+    activeLocks.add(key);
+    const submitBtns = formEl ? Array.from(formEl.querySelectorAll('button[type="submit"], input[type="submit"]')) : [];
+    submitBtns.forEach((b) => { b.disabled = true; b.classList.add('opacity-60', 'cursor-not-allowed'); });
+    try {
+      return await asyncFn();
+    } finally {
+      activeLocks.delete(key);
+      submitBtns.forEach((b) => { b.disabled = false; b.classList.remove('opacity-60', 'cursor-not-allowed'); });
+    }
   }
 
   function showToast(message, type = 'info') {
@@ -297,16 +424,21 @@
     });
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       const active = btn.dataset.nav === screenName;
-      btn.classList.toggle('bg-amber-500', active);
-      btn.classList.toggle('text-slate-900', active);
-      btn.classList.toggle('text-slate-200', !active);
-      btn.classList.toggle('hover:bg-slate-800', !active);
+      btn.classList.toggle('bg-amber-100', active);
+      btn.classList.toggle('text-amber-950', active);
+      btn.classList.toggle('border', active);
+      btn.classList.toggle('border-amber-300', active);
+      btn.classList.toggle('shadow-xs', active);
+      btn.classList.toggle('text-slate-600', !active);
+      btn.classList.toggle('hover:bg-slate-100', !active);
     });
     document.querySelectorAll('.mob-nav-btn').forEach((btn) => {
       const active = btn.dataset.nav === screenName;
-      btn.classList.toggle('text-amber-400', active);
+      btn.classList.toggle('text-amber-700', active);
+      btn.classList.toggle('bg-amber-50', active);
+      btn.classList.toggle('rounded-xl', active);
       btn.classList.toggle('font-bold', active);
-      btn.classList.toggle('text-slate-400', !active);
+      btn.classList.toggle('text-slate-500', !active);
     });
 
     if (screenName === 'settings') {
@@ -317,9 +449,53 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  const PAYMENT_MODE_STYLES = {
+    'Cash': {
+      active: 'bg-emerald-600 text-white border-emerald-600 shadow-xs',
+      inactive: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100',
+      badge: 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+    },
+    'UPI': {
+      active: 'bg-blue-600 text-white border-blue-600 shadow-xs',
+      inactive: 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100',
+      badge: 'bg-blue-100 text-blue-800 border border-blue-200'
+    },
+    'Card': {
+      active: 'bg-purple-600 text-white border-purple-600 shadow-xs',
+      inactive: 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100',
+      badge: 'bg-purple-100 text-purple-800 border border-purple-200'
+    },
+    'Credit / Udhar': {
+      active: 'bg-rose-600 text-white border-rose-600 shadow-xs',
+      inactive: 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100',
+      badge: 'bg-rose-100 text-rose-800 border border-rose-200'
+    }
+  };
+
+  function getPaymentModeBadgeClass(mode) {
+    return (PAYMENT_MODE_STYLES[mode] || PAYMENT_MODE_STYLES['Cash']).badge;
+  }
+
   function setupEventListeners() {
     document.querySelectorAll('[data-nav]').forEach((btn) => {
       btn.addEventListener('click', () => navigate(btn.dataset.nav));
+    });
+
+    // Dashboard sub-views (Overview / Profit & Loss)
+    document.querySelectorAll('[data-dash-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.dashSubView = btn.dataset.dashTab;
+        document.querySelectorAll('.dash-tab-btn').forEach((b) => {
+          const active = b.dataset.dashTab === state.dashSubView;
+          b.className = active
+            ? 'dash-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0 flex items-center gap-1.5'
+            : 'dash-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0 flex items-center gap-1.5';
+        });
+        document.getElementById('dash-view-overview').classList.toggle('hidden', state.dashSubView !== 'overview');
+        document.getElementById('dash-view-pnl').classList.toggle('hidden', state.dashSubView !== 'pnl');
+        if (state.dashSubView === 'pnl') renderProfitLoss();
+        if (window.lucide) lucide.createIcons();
+      });
     });
 
     // Stock sub-views
@@ -404,9 +580,8 @@
         state.paymentMode = btn.dataset.pay;
         document.querySelectorAll('.pay-mode-btn').forEach((b) => {
           const active = b.dataset.pay === state.paymentMode;
-          b.className = active
-            ? 'pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-slate-900 text-white border-slate-900'
-            : 'pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-white text-slate-700 border-slate-300';
+          const st = PAYMENT_MODE_STYLES[b.dataset.pay] || PAYMENT_MODE_STYLES['Cash'];
+          b.className = `pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold transition ${active ? st.active : st.inactive}`;
         });
         const isUdhar = state.paymentMode === 'Credit / Udhar';
         document.getElementById('lbl-name-req').classList.toggle('hidden', !isUdhar);
@@ -423,6 +598,28 @@
     distItem.addEventListener('input', () => renderDistItemAutocomplete(distItem.value));
     distItem.addEventListener('focus', () => renderDistItemAutocomplete(distItem.value));
 
+    // Enforce max=today (IST) on all date pickers so future dates cannot be selected
+    const enforceMaxToday = (el) => {
+      if (!el) return;
+      const today = getLocalDateStr();
+      el.max = today;
+      if (el.value && el.value > today) {
+        el.value = today;
+        showToast('Future date is not allowed.', 'warning');
+      }
+    };
+    document.querySelectorAll('input[type="date"]').forEach(enforceMaxToday);
+    document.addEventListener('focusin', (e) => {
+      if (e.target && e.target.matches('input[type="date"]')) {
+        e.target.max = getLocalDateStr();
+      }
+    });
+    document.addEventListener('change', (e) => {
+      if (e.target && e.target.matches('input[type="date"]')) {
+        enforceMaxToday(e.target);
+      }
+    });
+
     // Filters
     const dashDatePicker = document.getElementById('dash-date-picker');
     if (dashDatePicker) {
@@ -436,11 +633,74 @@
         renderDashboard();
       });
     }
-    document.getElementById('stock-filter-search').addEventListener('input', renderStock);
-    document.getElementById('stock-filter-category').addEventListener('change', renderStock);
-    document.getElementById('khata-search').addEventListener('input', renderKhata);
-    document.getElementById('invoice-search').addEventListener('input', renderInvoices);
-    document.getElementById('invoice-status-filter').addEventListener('change', renderInvoices);
+    document.getElementById('stock-filter-search').addEventListener('input', () => {
+      state.stockPage = 1;
+      renderStock();
+    });
+    document.getElementById('stock-filter-category').addEventListener('change', () => {
+      state.stockPage = 1;
+      renderStock();
+    });
+    const stockDateEl = document.getElementById('stock-date-filter');
+    if (stockDateEl) {
+      stockDateEl.addEventListener('change', () => {
+        state.stockPage = 1;
+        renderStock();
+      });
+    }
+    document.getElementById('khata-search').addEventListener('input', () => {
+      state.khataPage = 1;
+      renderKhata();
+    });
+    const khataDateEl = document.getElementById('khata-date-filter');
+    if (khataDateEl) {
+      khataDateEl.addEventListener('change', () => {
+        state.khataPage = 1;
+        renderKhata();
+      });
+    }
+    document.getElementById('invoice-search').addEventListener('input', () => {
+      state.invoicePage = 1;
+      renderInvoices();
+    });
+    document.getElementById('invoice-status-filter').addEventListener('change', () => {
+      state.invoicePage = 1;
+      renderInvoices();
+    });
+    const invDateEl = document.getElementById('invoice-date-filter');
+    if (invDateEl) {
+      invDateEl.addEventListener('change', () => {
+        state.invoicePage = 1;
+        renderInvoices();
+      });
+    }
+    const dirSearch = document.getElementById('dir-search');
+    if (dirSearch) {
+      dirSearch.addEventListener('input', () => {
+        state.dirPage = 1;
+        renderDirectory();
+      });
+    }
+    document.querySelectorAll('[data-dir-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.dirSubTab = btn.dataset.dirTab;
+        state.dirPage = 1;
+        document.querySelectorAll('.dir-tab-btn').forEach((b) => {
+          const active = b.dataset.dirTab === state.dirSubTab;
+          b.className = active
+            ? 'dir-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0'
+            : 'dir-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0';
+        });
+        renderDirectory();
+      });
+    });
+    const dirDateEl = document.getElementById('dir-date-filter');
+    if (dirDateEl) {
+      dirDateEl.addEventListener('change', () => {
+        state.dirPage = 1;
+        renderDirectory();
+      });
+    }
     document.getElementById('warranty-search').addEventListener('input', renderWarranties);
 
     // Online/Offline & Sync Now
@@ -467,6 +727,7 @@
     renderStock();
     renderKhata();
     renderInvoices();
+    renderDirectory();
     renderWarranties();
     if (window.lucide) lucide.createIcons();
   }
@@ -491,10 +752,13 @@
   // =========================================================================
   function getLocalDateStr(dateObj = new Date()) {
     const d = new Date(dateObj);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    if (isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: IST_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(d);
   }
 
   function renderDashboard() {
@@ -611,25 +875,335 @@
           <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
             <div class="min-w-0">
               <div class="text-xs font-bold text-slate-900">${esc(inv.invoice_no)} — ${esc(inv.customer_name)}</div>
-              <div class="text-[11px] text-slate-500">${fmtDate(inv.date_iso)} • ${esc(inv.payment_mode)}</div>
+              <div class="text-[11px] text-slate-500">${fmtDate(inv.date_iso)} • <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold ${getPaymentModeBadgeClass(inv.payment_mode)}">${esc(inv.payment_mode)}</span></div>
             </div>
-            <div class="text-right shrink-0">
-              <div class="text-xs font-extrabold text-slate-900">${fmtINR(inv.net_payable)}</div>
-              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${inv.payment_status === 'Paid' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">${esc(inv.payment_status)}</span>
+            <div class="flex items-center gap-2 shrink-0">
+              <div class="text-right">
+                <div class="text-xs font-extrabold text-slate-900">${fmtINR(inv.net_payable)}</div>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${inv.payment_status === 'Paid' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">${esc(inv.payment_status)}</span>
+              </div>
+              <div class="inline-flex items-center gap-1">
+                <button onclick="App.openEditInvoiceModal('${esc(inv.id)}')" title="Edit Invoice" aria-label="Edit Invoice" class="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200">
+                  <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                </button>
+                <button onclick="App.openInvoiceModal('${esc(inv.id)}')" title="Open / Print / PDF" aria-label="Print Invoice" class="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white">
+                  <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
             </div>
           </div>
         `).join('')
       : `<div class="text-xs text-slate-400 py-4 text-center">No invoices on ${isToday ? 'today' : fmtDate(selectedDate)}.</div>`;
+
+    renderProfitLoss();
+  }
+
+  function computePnLStats(invoicesSubset) {
+    let taxableSales = 0, gstTotal = 0, grossSales = 0, cogs = 0, exchangeDed = 0;
+    const catMap = new Map();
+    const itemMap = new Map();
+
+    invoicesSubset.forEach((inv) => {
+      const invGst = Number(inv.cgst_total || 0) + Number(inv.sgst_total || 0) + Number(inv.igst_total || 0);
+      taxableSales += Number(inv.taxable_total || 0);
+      gstTotal += invGst;
+      grossSales += Number(inv.net_payable || 0);
+      exchangeDed += Number(inv.old_battery_deduction || 0);
+
+      (inv.items || []).forEach((it) => {
+        const prod = state.products.find((p) => p.id === it.product_id);
+        const qty = Number(it.qty || 0);
+        const buyRate = prod ? Number(prod.buy_rate || 0) : 0;
+        const itemCost = qty * buyRate;
+        const itemSales = Number(it.taxable_value || 0);
+        const itemProfit = itemSales - itemCost;
+        cogs += itemCost;
+
+        const cat = it.category || 'Other';
+        if (!catMap.has(cat)) catMap.set(cat, { category: cat, qty: 0, sales: 0, cost: 0, profit: 0 });
+        const cRow = catMap.get(cat);
+        cRow.qty += qty;
+        cRow.sales += itemSales;
+        cRow.cost += itemCost;
+        cRow.profit += itemProfit;
+
+        const itemKey = `${it.product_id || it.name}`;
+        const label = `${it.name || ''}${it.size_spec ? ' (' + it.size_spec + ')' : ''}`;
+        if (!itemMap.has(itemKey)) itemMap.set(itemKey, { label, category: cat, qty: 0, sales: 0, cost: 0, profit: 0 });
+        const iRow = itemMap.get(itemKey);
+        iRow.qty += qty;
+        iRow.sales += itemSales;
+        iRow.cost += itemCost;
+        iRow.profit += itemProfit;
+      });
+    });
+
+    const netProfit = taxableSales - cogs - exchangeDed;
+    const marginPct = taxableSales > 0 ? ((netProfit / taxableSales) * 100) : 0;
+    return {
+      taxableSales,
+      gstTotal,
+      grossSales,
+      cogs,
+      exchangeDed,
+      netProfit,
+      marginPct,
+      categories: Array.from(catMap.values()).sort((a, b) => b.profit - a.profit),
+      items: Array.from(itemMap.values()).sort((a, b) => b.profit - a.profit)
+    };
+  }
+
+  function getPnLContext() {
+    const todayStr = getLocalDateStr();
+    const picker = document.getElementById('dash-date-picker');
+    const selectedDate = (picker && picker.value) || todayStr;
+    const selectedMonth = selectedDate.slice(0, 7);
+    const period = (document.getElementById('pnl-period-select')?.value) || 'month';
+
+    const dayInvoices = state.invoices.filter((inv) => (inv.date_iso ? getLocalDateStr(inv.date_iso) : '') === selectedDate);
+    const monthInvoices = state.invoices.filter((inv) => (inv.date_iso ? getLocalDateStr(inv.date_iso).slice(0, 7) : '') === selectedMonth);
+
+    return {
+      todayStr,
+      selectedDate,
+      selectedMonth,
+      period,
+      dayStats: computePnLStats(dayInvoices),
+      monthStats: computePnLStats(monthInvoices),
+      activeStats: period === 'day' ? computePnLStats(dayInvoices) : computePnLStats(monthInvoices)
+    };
+  }
+
+  function renderProfitLoss() {
+    if (!document.getElementById('pnl-day-net')) return;
+    const ctx = getPnLContext();
+    const { dayStats, monthStats, activeStats, selectedDate, todayStr } = ctx;
+
+    document.getElementById('pnl-day-label').textContent = selectedDate === todayStr ? "Today's Net Profit / Loss" : `Net P&L (${fmtDate(selectedDate)})`;
+    const dayNetEl = document.getElementById('pnl-day-net');
+    dayNetEl.textContent = fmtINR(dayStats.netProfit);
+    dayNetEl.className = `text-xl sm:text-2xl font-extrabold mt-1 ${dayStats.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'}`;
+    document.getElementById('pnl-day-margin').textContent = `Margin: ${dayStats.marginPct.toFixed(1)}%${dayStats.exchangeDed > 0 ? ` • Exch: -${fmtINR(dayStats.exchangeDed)}` : ''}`;
+    document.getElementById('pnl-day-sales').textContent = `Sales: ${fmtINR(dayStats.taxableSales)}`;
+    document.getElementById('pnl-day-cost').textContent = `Cost: ${fmtINR(dayStats.cogs)} • GST: ${fmtINR(dayStats.gstTotal)}`;
+
+    const monthNetEl = document.getElementById('pnl-month-net');
+    monthNetEl.textContent = fmtINR(monthStats.netProfit);
+    monthNetEl.className = `text-xl sm:text-2xl font-extrabold mt-1 ${monthStats.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'}`;
+    document.getElementById('pnl-month-margin').textContent = `Margin: ${monthStats.marginPct.toFixed(1)}%${monthStats.exchangeDed > 0 ? ` • Exch: -${fmtINR(monthStats.exchangeDed)}` : ''}`;
+    document.getElementById('pnl-month-sales').textContent = `Sales: ${fmtINR(monthStats.taxableSales)}`;
+    document.getElementById('pnl-month-cost').textContent = `Cost: ${fmtINR(monthStats.cogs)} • GST: ${fmtINR(monthStats.gstTotal)}`;
+
+    // Category-wise P&L Table
+    document.getElementById('pnl-category-table').innerHTML = activeStats.categories.length
+      ? `
+        <table class="dt-table text-left">
+          <thead>
+            <tr>
+              <th>Sl No</th>
+              <th>Category</th>
+              <th class="text-right">Qty Sold</th>
+              <th class="text-right">Taxable Sales</th>
+              <th class="text-right">Purchase Cost</th>
+              <th class="text-right">Profit / Loss</th>
+              <th class="text-right">Margin %</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${activeStats.categories.map((c, i) => {
+              const mPct = c.sales > 0 ? ((c.profit / c.sales) * 100).toFixed(1) : '0.0';
+              return `
+                <tr>
+                  <td class="font-semibold text-slate-500">${i + 1}</td>
+                  <td class="font-semibold text-slate-900">${esc(c.category)}</td>
+                  <td class="text-right">${c.qty}</td>
+                  <td class="text-right">${fmtINR(c.sales)}</td>
+                  <td class="text-right text-slate-600">${fmtINR(c.cost)}</td>
+                  <td class="text-right font-bold ${c.profit >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${fmtINR(c.profit)}</td>
+                  <td class="text-right">${mPct}%</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+          <tfoot class="bg-slate-50 font-bold text-xs text-slate-800 border-t border-slate-300">
+            <tr>
+              <td colspan="3" class="text-right">TOTAL (Exch Ded: -${fmtINR(activeStats.exchangeDed)})</td>
+              <td class="text-right">${fmtINR(activeStats.taxableSales)}</td>
+              <td class="text-right">${fmtINR(activeStats.cogs)}</td>
+              <td class="text-right ${activeStats.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${fmtINR(activeStats.netProfit)}</td>
+              <td class="text-right">${activeStats.marginPct.toFixed(1)}%</td>
+            </tr>
+          </tfoot>
+        </table>
+      `
+      : '<div class="text-xs text-slate-400 py-6 text-center">No sales in this period to calculate Profit &amp; Loss.</div>';
+
+    // Item-wise P&L Table
+    document.getElementById('pnl-item-table').innerHTML = activeStats.items.length
+      ? `
+        <table class="dt-table text-left">
+          <thead>
+            <tr>
+              <th>Sl No</th>
+              <th>Item / Variant</th>
+              <th>Category</th>
+              <th class="text-right">Qty</th>
+              <th class="text-right">Taxable Sales</th>
+              <th class="text-right">Cost</th>
+              <th class="text-right">Profit / Loss</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${activeStats.items.map((it, i) => `
+              <tr>
+                <td class="font-semibold text-slate-500">${i + 1}</td>
+                <td class="font-semibold text-slate-900">${esc(it.label)}</td>
+                <td class="text-slate-600">${esc(it.category)}</td>
+                <td class="text-right">${it.qty}</td>
+                <td class="text-right">${fmtINR(it.sales)}</td>
+                <td class="text-right text-slate-600">${fmtINR(it.cost)}</td>
+                <td class="text-right font-bold ${it.profit >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${fmtINR(it.profit)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `
+      : '<div class="text-xs text-slate-400 py-6 text-center">No items sold in this period.</div>';
+  }
+
+  function buildPnLReportHTML(forExcel = false) {
+    const ctx = getPnLContext();
+    const s = ctx.activeStats;
+    const periodLabel = ctx.period === 'day' ? fmtDate(ctx.selectedDate) : ctx.selectedMonth;
+    const nowStr = fmtDateTimeIST();
+
+    return `
+      <div style="font-family:Arial,Helvetica,sans-serif; color:#0f172a;">
+        <div style="display:flex; justify-content:space-between; border-bottom:2px solid #0f172a; padding-bottom:8px; margin-bottom:10px;">
+          <div>
+            <div style="font-size:16px; font-weight:800;">${esc(state.shop.shop_name)} — PROFIT &amp; LOSS REPORT</div>
+            <div style="font-size:11px; color:#475569;">Period: <b>${esc(periodLabel)}</b> | GSTIN: ${esc(state.shop.gstin)}</div>
+          </div>
+          <div style="text-align:right; font-size:11px;">
+            <div><b>Generated:</b> ${esc(nowStr)}</div>
+            <div><b>Net P&amp;L:</b> <span style="color:${s.netProfit >= 0 ? '#15803d' : '#b91c1c'}; font-weight:800;">${fmtINR(s.netProfit)} (${s.marginPct.toFixed(1)}%)</span></div>
+          </div>
+        </div>
+        <table border="${forExcel ? '1' : '0'}" style="width:100%; border-collapse:collapse; font-size:11px;">
+          <thead>
+            <tr style="background:#f8fafc; color:#334155; border-bottom:1.5px solid #94a3b8;">
+              <th style="padding:6px; text-align:left;">Sl No</th>
+              <th style="padding:6px; text-align:left;">Item / Variant</th>
+              <th style="padding:6px; text-align:left;">Category</th>
+              <th style="padding:6px; text-align:right;">Qty</th>
+              <th style="padding:6px; text-align:right;">Taxable Sales ₹</th>
+              <th style="padding:6px; text-align:right;">Cost ₹</th>
+              <th style="padding:6px; text-align:right;">Profit / Loss ₹</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${s.items.map((it, i) => `
+              <tr style="background:${it.profit >= 0 ? '#f0fdf4' : '#fef2f2'}; border-bottom:1px solid #cbd5e1;">
+                <td style="padding:5px;">${i + 1}</td>
+                <td style="padding:5px; font-weight:700;">${esc(it.label)}</td>
+                <td style="padding:5px;">${esc(it.category)}</td>
+                <td style="padding:5px; text-align:right;">${it.qty}</td>
+                <td style="padding:5px; text-align:right;">${it.sales.toFixed(2)}</td>
+                <td style="padding:5px; text-align:right;">${it.cost.toFixed(2)}</td>
+                <td style="padding:5px; text-align:right; font-weight:800; color:${it.profit >= 0 ? '#15803d' : '#b91c1c'};">${it.profit.toFixed(2)}</td>
+              </tr>
+            `).join('')}
+            <tr style="background:#e2e8f0; font-weight:800; border-top:2px solid #0f172a;">
+              <td colspan="4" style="padding:6px; text-align:right;">NET TOTAL (Old Battery Exch: -${s.exchangeDed.toFixed(2)})</td>
+              <td style="padding:6px; text-align:right;">${s.taxableSales.toFixed(2)}</td>
+              <td style="padding:6px; text-align:right;">${s.cogs.toFixed(2)}</td>
+              <td style="padding:6px; text-align:right; color:${s.netProfit >= 0 ? '#15803d' : '#b91c1c'};">${s.netProfit.toFixed(2)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function exportPnLExcel() {
+    const s = getPnLContext().activeStats;
+    if (s.items.length === 0) {
+      showToast('No P&L data to export for this period.', 'warning');
+      return;
+    }
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="UTF-8" /></head>
+      <body>${buildPnLReportHTML(true)}</body>
+      </html>
+    `;
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile('\uFEFF' + html, `Dutta_Enterprise_PnL_${stamp}.xls`, 'application/vnd.ms-excel;charset=utf-8');
+    showToast('Profit & Loss Excel (.xls) downloaded!', 'success');
+  }
+
+  function printPnLPDF() {
+    const s = getPnLContext().activeStats;
+    if (s.items.length === 0) {
+      showToast('No P&L data to print for this period.', 'warning');
+      return;
+    }
+    document.getElementById('print-area').innerHTML = buildPnLReportHTML(false);
+    window.print();
+  }
+
+  function exportPnLCSV() {
+    const s = getPnLContext().activeStats;
+    if (s.items.length === 0) {
+      showToast('No P&L data to export for this period.', 'warning');
+      return;
+    }
+    const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['Sl No', 'Item / Variant', 'Category', 'Qty', 'Taxable Sales (INR)', 'Purchase Cost (INR)', 'Profit / Loss (INR)'];
+    const rows = s.items.map((it, i) => [
+      i + 1,
+      csvEsc(it.label),
+      csvEsc(it.category),
+      it.qty,
+      it.sales.toFixed(2),
+      it.cost.toFixed(2),
+      it.profit.toFixed(2)
+    ]);
+    rows.push(['"NET TOTAL"', `"Exch Ded: -${s.exchangeDed.toFixed(2)}"`, '""', '', s.taxableSales.toFixed(2), s.cogs.toFixed(2), s.netProfit.toFixed(2)]);
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile(csv, `Dutta_Enterprise_PnL_${stamp}.csv`, 'text/csv;charset=utf-8');
+    showToast('Profit & Loss CSV exported!', 'success');
   }
 
   // =========================================================================
   // SCREEN 2: QUICK BILL (POS)
   // =========================================================================
   function getNextInvoiceNo() {
-    const prefix = (state.shop.invoice_prefix || 'DE').toUpperCase();
-    const num = state.invoices.length + 1;
-    const year = new Date().getFullYear().toString().slice(-2);
-    return `${prefix}-${year}-${String(num).padStart(4, '0')}`;
+    const prefix = (state.shop.invoice_prefix || 'DE').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const localDate = getLocalDateStr(); // YYYY-MM-DD
+    const yymmdd = localDate.slice(2, 4) + localDate.slice(5, 7) + localDate.slice(8, 10);
+    const dayPrefix = `${prefix}${yymmdd}`;
+    const existingSet = new Set(state.invoices.map((inv) => String(inv.invoice_no || '').toUpperCase()));
+
+    let maxSeq = 0;
+    state.invoices.forEach((inv) => {
+      const no = String(inv.invoice_no || '').toUpperCase();
+      if (no.startsWith(dayPrefix)) {
+        const tail = no.slice(dayPrefix.length);
+        if (/^\d+$/.test(tail)) {
+          maxSeq = Math.max(maxSeq, parseInt(tail, 10));
+        }
+      }
+    });
+
+    let seq = maxSeq + 1;
+    let candidate = `${dayPrefix}${String(seq).padStart(5, '0')}`;
+    while (existingSet.has(candidate)) {
+      seq++;
+      candidate = `${dayPrefix}${String(seq).padStart(5, '0')}`;
+    }
+    return candidate;
   }
 
   function updateNextInvoiceLabel() {
@@ -911,7 +1485,10 @@
     document.getElementById('pos-row-exchange').classList.toggle('hidden', t.exchangeAmt <= 0);
   }
 
+  let isGeneratingInvoice = false;
+
   async function generateInvoice() {
+    if (isGeneratingInvoice) return;
     if (state.cart.length === 0) {
       showToast('Add at least one item to the cart.', 'warning');
       return;
@@ -960,17 +1537,57 @@
 
     const totals = calculateInvoiceTotals();
     const invoiceNo = getNextInvoiceNo();
-    const nowIso = new Date().toISOString();
+    if (state.invoices.some((inv) => String(inv.invoice_no || '').toUpperCase() === invoiceNo.toUpperCase())) {
+      showToast(`Duplicate invoice number ${invoiceNo} blocked!`, 'error');
+      return;
+    }
+
+    // Prevent accidental duplicate Quick Bill submission (same customer + items + net payable within 60s)
+    const nowMs = Date.now();
+    const cartSig = totals.computedItems.map((i) => `${i.product_id}:${i.qty}:${i.rate}`).sort().join('|');
+    const recentDup = state.invoices.find((inv) => {
+      const ageMs = nowMs - new Date(inv.date_iso || 0).getTime();
+      if (ageMs < 0 || ageMs > 60000) return false;
+      if ((inv.customer_phone || '') !== finalPhone || (inv.customer_name || '') !== finalName) return false;
+      if (Number(inv.net_payable || 0) !== totals.netPayable) return false;
+      const invSig = (inv.items || []).map((i) => `${i.product_id}:${i.qty}:${i.rate}`).sort().join('|');
+      return invSig === cartSig;
+    });
+    if (recentDup) {
+      showToast(`Duplicate Quick Bill blocked! Identical bill ${recentDup.invoice_no} was just saved.`, 'error');
+      return;
+    }
+
+    const genBtn = document.getElementById('btn-generate-bill');
+    isGeneratingInvoice = true;
+    if (genBtn) genBtn.disabled = true;
+
+    try {
+      const nowIso = new Date().toISOString();
 
     // Upsert Customer if phone is provided
     let customerId = null;
     if (finalPhone) {
       let cust = state.customers.find((c) => c.phone === finalPhone);
       if (!cust) {
-        cust = {
-          id: 'cust-' + finalPhone,
+        const uniq = validateUniqueParty({
+          type: 'Customer',
           name: finalName,
           phone: finalPhone,
+          gstin: gstinCheck.value
+        });
+        if (!uniq.valid) {
+          showToast(uniq.msg, 'error');
+          return;
+        }
+        const existingCustIds = state.customers.map((x) => x.party_id).filter(Boolean);
+        cust = {
+          id: 'cust-' + finalPhone,
+          party_id: getNextPartyId('CUST', existingCustIds),
+          name: finalName,
+          phone: finalPhone,
+          email: '',
+          address: '',
           vehicle_no: rawVehicle,
           gstin: gstinCheck.value,
           total_billed: 0,
@@ -980,6 +1597,9 @@
         };
       } else {
         cust.name = finalName;
+        if (!cust.party_id) {
+          cust.party_id = getNextPartyId('CUST', state.customers.map((x) => x.party_id).filter(Boolean));
+        }
         if (rawVehicle) cust.vehicle_no = rawVehicle;
         if (gstinCheck.value) cust.gstin = gstinCheck.value;
       }
@@ -1061,53 +1681,208 @@
     document.getElementById('pos-cust-vehicle').value = '';
     document.getElementById('pos-cust-gstin').value = '';
 
-    updateNextInvoiceLabel();
-    renderAll();
-    checkBackupReminder();
-    showToast(`Invoice ${invoiceNo} saved!`, 'success');
-    openInvoiceModal(invoice.id);
+      updateNextInvoiceLabel();
+      renderAll();
+      checkBackupReminder();
+      showToast(`Invoice ${invoiceNo} saved!`, 'success');
+      openInvoiceModal(invoice.id);
+    } finally {
+      isGeneratingInvoice = false;
+      if (genBtn) genBtn.disabled = false;
+    }
   }
 
   // =========================================================================
   // SCREEN 3: STOCK & PRICE CONTROL
   // =========================================================================
+  function sortArrow(activeKey, currentKey, dir) {
+    if (activeKey !== currentKey) return '<span class="text-slate-300 ml-1">↕</span>';
+    return dir === 'asc' ? '<span class="text-slate-900 ml-1">↑</span>' : '<span class="text-slate-900 ml-1">↓</span>';
+  }
+
+  function toggleStockSort(col) {
+    if (state.stockSortBy === col) {
+      state.stockSortDir = state.stockSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      state.stockSortBy = col;
+      state.stockSortDir = col === 'name' || col === 'hsn' ? 'asc' : 'desc';
+    }
+    state.stockPage = 1;
+    renderStock();
+  }
+
+  function clearStockDate() {
+    const el = document.getElementById('stock-date-filter');
+    if (el) el.value = '';
+    state.stockPage = 1;
+    renderStock();
+  }
+
+  function setStockPage(page) {
+    state.stockPage = Math.max(1, Number(page) || 1);
+    renderStock();
+  }
+
+  function setStockPageSize(size) {
+    state.stockPageSize = Math.max(1, Number(size) || 10);
+    state.stockPage = 1;
+    renderStock();
+  }
+
   function renderStock() {
     const q = (document.getElementById('stock-filter-search').value || '').trim().toLowerCase();
     const cat = document.getElementById('stock-filter-category').value;
+    const df = (document.getElementById('stock-date-filter')?.value || '').trim();
+    const pagBox = document.getElementById('stock-pagination');
 
     const filtered = state.products.filter((p) => {
       if (cat !== 'ALL' && p.category !== cat) return false;
+      if (df) {
+        const pDate = p.updated_at ? getLocalDateStr(p.updated_at) : '';
+        if (pDate !== df) return false;
+      }
       if (!q) return true;
-      return `${p.brand} ${p.model_name} ${p.size_spec} ${p.hsn}`.toLowerCase().includes(q);
+      return `${p.brand} ${p.model_name} ${p.size_spec} ${p.hsn} ${p.category} ${p.supplier_name || ''}`.toLowerCase().includes(q);
     });
 
-    // 1. Inventory Cards
-    document.getElementById('stock-cards-grid').innerHTML = filtered.length
-      ? filtered.map((p) => {
-          const isLow = Number(p.stock) <= Number(p.min_alert);
-          return `
-            <div class="bg-white p-4 rounded-2xl border ${isLow ? 'border-amber-300 ring-1 ring-amber-200' : 'border-slate-200'} shadow-sm flex flex-col justify-between gap-3">
-              <div>
-                <div class="flex items-start justify-between gap-2">
-                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">${esc(p.category)}</span>
-                  ${isLow ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">LOW STOCK</span>' : ''}
-                </div>
-                <h3 class="font-bold text-slate-900 text-sm mt-2">${esc(p.brand)} ${esc(p.model_name)}</h3>
-                <div class="text-xs text-slate-500">Size: <b>${esc(p.size_spec || '-')}</b> • HSN: ${esc(p.hsn)} • GST ${p.gst_rate}%</div>
-              </div>
-              <div class="flex items-center justify-between pt-2 border-t border-slate-100">
-                <div>
-                  <div class="text-sm font-extrabold text-slate-900">${fmtINR(p.mrp)}</div>
-                  <div class="text-[11px] ${isLow ? 'text-rose-600 font-bold' : 'text-emerald-700 font-semibold'}">In Stock: ${p.stock} (Min: ${p.min_alert})</div>
-                </div>
-                <button onclick="App.openStockInModal('${esc(p.id)}')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-amber-500 hover:text-slate-900 text-white text-xs font-bold">
-                  + Stock In
+    // Auto-sort based on selected column & direction
+    const dir = state.stockSortDir === 'asc' ? 1 : -1;
+    filtered.sort((a, b) => {
+      switch (state.stockSortBy) {
+        case 'name':
+          return dir * `${a.brand} ${a.model_name}`.localeCompare(`${b.brand} ${b.model_name}`);
+        case 'supplier':
+          return dir * String(a.supplier_name || '').localeCompare(String(b.supplier_name || ''));
+        case 'hsn':
+          return dir * String(a.hsn || '').localeCompare(String(b.hsn || ''));
+        case 'buy_rate':
+          return dir * (Number(a.buy_rate || 0) - Number(b.buy_rate || 0));
+        case 'mrp':
+          return dir * (Number(a.mrp || 0) - Number(b.mrp || 0));
+        case 'stock':
+          return dir * (Number(a.stock || 0) - Number(b.stock || 0));
+        case 'updated_at':
+        default:
+          return dir * (new Date(a.updated_at || 0) - new Date(b.updated_at || 0));
+      }
+    });
+
+    // 1. Inventory Data Table
+    if (filtered.length === 0) {
+      document.getElementById('stock-cards-grid').innerHTML =
+        '<div class="text-center py-8 text-slate-400 text-sm">No matching products found.</div>';
+      if (pagBox) pagBox.innerHTML = '';
+    } else {
+      const totalPages = Math.max(1, Math.ceil(filtered.length / state.stockPageSize));
+      if (state.stockPage > totalPages) state.stockPage = totalPages;
+      const startIdx = (state.stockPage - 1) * state.stockPageSize;
+      const pageItems = filtered.slice(startIdx, startIdx + state.stockPageSize);
+
+      let totQty = 0, totBuyVal = 0, totMrpVal = 0;
+      filtered.forEach((p) => {
+        const qty = Number(p.stock || 0);
+        totQty += qty;
+        totBuyVal += qty * Number(p.buy_rate || 0);
+        totMrpVal += qty * Number(p.mrp || 0);
+      });
+
+      const rowsHtml = pageItems.map((p, idx) => {
+        const slNo = startIdx + idx + 1;
+        const qty = Number(p.stock || 0);
+        const min = Number(p.min_alert || 0);
+        const isCrit = qty === 0 || qty <= Math.floor(min / 2);
+        const isLow = qty <= min;
+        const rowBg = isCrit ? 'bg-rose-50/40' : isLow ? 'bg-amber-50/40' : 'bg-white';
+        const badgeCls = isCrit
+          ? 'bg-rose-100 text-rose-700'
+          : isLow
+            ? 'bg-amber-100 text-amber-800'
+            : 'bg-emerald-100 text-emerald-700';
+
+        return `
+          <tr class="${rowBg}">
+            <td class="font-semibold text-slate-500">${slNo}</td>
+            <td>
+              <span class="font-semibold text-slate-900">${esc(p.brand)} ${esc(p.model_name)}</span>
+              ${p.size_spec ? `<span class="text-amber-700 font-medium">(${esc(p.size_spec)})</span>` : ''}
+              <span class="text-[10px] text-slate-400 ml-1">${esc(p.category)}</span>
+            </td>
+            <td class="text-slate-700 font-medium">${esc(p.supplier_name || '-')}</td>
+            <td class="text-slate-600">${esc(p.hsn)} <span class="text-[10px] text-slate-400">(${p.gst_rate}%)</span></td>
+            <td class="text-slate-600">${fmtDate(p.updated_at)}</td>
+            <td class="text-right text-slate-600">${fmtINR(p.buy_rate || 0)}</td>
+            <td class="text-right font-semibold text-slate-900">${fmtINR(p.mrp)}</td>
+            <td class="text-center">
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${badgeCls}">
+                ${qty} <span class="font-normal text-[10px]">(Min ${min})</span>
+              </span>
+            </td>
+            <td class="text-right">
+              <div class="inline-flex items-center justify-end gap-1">
+                <button onclick="App.openStockInModal('${esc(p.id)}')" title="Stock In" aria-label="Stock In" class="p-1.5 rounded-lg bg-slate-900 hover:bg-amber-500 hover:text-slate-900 text-white">
+                  <i data-lucide="package-plus" class="w-3.5 h-3.5"></i>
+                </button>
+                <button onclick="App.openEditSkuModal('${esc(p.id)}')" title="Edit SKU / Price" aria-label="Edit SKU" class="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200">
+                  <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
-            </div>
-          `;
-        }).join('')
-      : '<div class="col-span-full text-center py-8 text-slate-400 text-sm">No matching products found.</div>';
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      document.getElementById('stock-cards-grid').innerHTML = `
+        <table class="dt-table text-left">
+          <thead>
+            <tr>
+              <th>Sl No</th>
+              <th class="sortable" onclick="App.toggleStockSort('name')">Item / Variant ${sortArrow(state.stockSortBy, 'name', state.stockSortDir)}</th>
+              <th class="sortable" onclick="App.toggleStockSort('supplier')">Distributor / Supplier ${sortArrow(state.stockSortBy, 'supplier', state.stockSortDir)}</th>
+              <th class="sortable" onclick="App.toggleStockSort('hsn')">HSN / GST ${sortArrow(state.stockSortBy, 'hsn', state.stockSortDir)}</th>
+              <th class="sortable" onclick="App.toggleStockSort('updated_at')">Updated ${sortArrow(state.stockSortBy, 'updated_at', state.stockSortDir)}</th>
+              <th class="sortable text-right" onclick="App.toggleStockSort('buy_rate')">Buy Rate ${sortArrow(state.stockSortBy, 'buy_rate', state.stockSortDir)}</th>
+              <th class="sortable text-right" onclick="App.toggleStockSort('mrp')">MRP ${sortArrow(state.stockSortBy, 'mrp', state.stockSortDir)}</th>
+              <th class="sortable text-center" onclick="App.toggleStockSort('stock')">Stock ${sortArrow(state.stockSortBy, 'stock', state.stockSortDir)}</th>
+              <th class="text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+          <tfoot class="bg-slate-50 font-bold text-xs text-slate-800 border-t border-slate-300">
+            <tr>
+              <td colspan="5" class="text-right">TOTAL (${filtered.length} SKUs)</td>
+              <td class="text-right text-slate-700">${fmtINR(totBuyVal)}</td>
+              <td class="text-right text-emerald-700">${fmtINR(totMrpVal)}</td>
+              <td class="text-center">${totQty} pcs</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      `;
+
+      if (pagBox) {
+        const endIdx = Math.min(filtered.length, startIdx + state.stockPageSize);
+        pagBox.innerHTML = `
+          <div class="flex items-center gap-2">
+            <span>Showing <b>${startIdx + 1}–${endIdx}</b> of <b>${filtered.length}</b></span>
+            <select onchange="App.setStockPageSize(this.value)" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+              <option value="25" ${state.stockPageSize === 25 ? 'selected' : ''}>25 / page</option>
+              <option value="50" ${state.stockPageSize === 50 ? 'selected' : ''}>50 / page</option>
+              <option value="100" ${state.stockPageSize === 100 ? 'selected' : ''}>100 / page</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="App.setStockPage(${state.stockPage - 1})" ${state.stockPage <= 1 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+              ← Prev
+            </button>
+            <span class="px-2 font-semibold">Page ${state.stockPage} / ${totalPages}</span>
+            <button type="button" onclick="App.setStockPage(${state.stockPage + 1})" ${state.stockPage >= totalPages ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+              Next →
+            </button>
+          </div>
+        `;
+      }
+      if (window.lucide) lucide.createIcons();
+    }
 
     // 2. Bulk Price Editor (Desktop Table + Mobile Stacked Cards)
     document.getElementById('bulk-editor-tbody').innerHTML = state.products.map((p) => `
@@ -1168,57 +1943,78 @@
   }
 
   async function saveBulkPrices() {
-    const isMobile = window.innerWidth < 768;
-    const selector = isMobile ? '.bulk-mob-input' : '.bulk-input';
-    const attr = isMobile ? 'bulkMobId' : 'bulkId';
-    const updates = new Map();
+    return withActionLock('bulk-prices', async () => {
+      const isMobile = window.innerWidth < 768;
+      const selector = isMobile ? '.bulk-mob-input' : '.bulk-input';
+      const attr = isMobile ? 'bulkMobId' : 'bulkId';
+      const updates = new Map();
 
-    document.querySelectorAll(selector).forEach((inp) => {
-      const id = inp.dataset[attr];
-      const field = inp.dataset.field;
-      if (!updates.has(id)) updates.set(id, {});
-      updates.get(id)[field] = inp.value;
+      document.querySelectorAll(selector).forEach((inp) => {
+        const id = inp.dataset[attr];
+        const field = inp.dataset.field;
+        if (!updates.has(id)) updates.set(id, {});
+        updates.get(id)[field] = inp.value;
+      });
+
+      for (const [id, vals] of updates.entries()) {
+        const prod = state.products.find((p) => p.id === id);
+        if (prod) {
+          const mrpCheck = validateMRPAndBuyRate(vals.mrp, prod.buy_rate || 0);
+          if (!mrpCheck.valid) {
+            showToast(`${prod.brand} ${prod.model_name}: ${mrpCheck.msg}`, 'error');
+            return;
+          }
+          const minCheck = validateIntegerStock(vals.min_alert, `${prod.brand} ${prod.model_name} Min Alert`, 0);
+          if (!minCheck.valid) {
+            showToast(minCheck.msg, 'error');
+            return;
+          }
+        }
+      }
+
+      for (const [id, vals] of updates.entries()) {
+        const prod = state.products.find((p) => p.id === id);
+        if (prod) {
+          prod.mrp = Number(vals.mrp);
+          prod.gst_rate = Number(vals.gst_rate) || 0;
+          prod.min_alert = parseInt(vals.min_alert, 10);
+          await DuttaSync.saveRecord('products', prod);
+        }
+      }
+      await loadAllFromIDB();
+      renderAll();
+      showToast('All bulk prices & alerts updated!', 'success');
     });
-
-    for (const [id, vals] of updates.entries()) {
-      const prod = state.products.find((p) => p.id === id);
-      if (prod) {
-        const mrpCheck = validateMRPAndBuyRate(vals.mrp, prod.buy_rate || 0);
-        if (!mrpCheck.valid) {
-          showToast(`${prod.brand} ${prod.model_name}: ${mrpCheck.msg}`, 'error');
-          return;
-        }
-        const minCheck = validateIntegerStock(vals.min_alert, `${prod.brand} ${prod.model_name} Min Alert`, 0);
-        if (!minCheck.valid) {
-          showToast(minCheck.msg, 'error');
-          return;
-        }
-      }
-    }
-
-    for (const [id, vals] of updates.entries()) {
-      const prod = state.products.find((p) => p.id === id);
-      if (prod) {
-        prod.mrp = Number(vals.mrp);
-        prod.gst_rate = Number(vals.gst_rate) || 0;
-        prod.min_alert = parseInt(vals.min_alert, 10);
-        await DuttaSync.saveRecord('products', prod);
-      }
-    }
-    await loadAllFromIDB();
-    renderAll();
-    showToast('All bulk prices & alerts updated!', 'success');
   }
 
   function getUniqueSuppliers() {
     const map = new Map();
-    state.purchases.forEach((p) => {
+    const metaNames = Object.values(getDistributorsMeta()).map((m) => ({ supplier_name: m && m.name }));
+    [...state.purchases, ...state.products, ...metaNames].forEach((p) => {
       const name = (p.supplier_name || '').trim();
       if (!name) return;
       const key = name.toLowerCase();
       if (!map.has(key)) map.set(key, name);
     });
     return Array.from(map.values());
+  }
+
+  function renderGenericSupplierAutocomplete(inputId, dropdownId) {
+    const inp = document.getElementById(inputId);
+    const box = document.getElementById(dropdownId);
+    if (!inp || !box) return;
+    const q = (inp.value || '').trim().toLowerCase();
+    const matches = getUniqueSuppliers().filter((s) => !q || s.toLowerCase().includes(q)).slice(0, 8);
+    if (matches.length === 0) {
+      box.classList.add('hidden');
+      return;
+    }
+    box.innerHTML = matches.map((s) => `
+      <button type="button" onclick="document.getElementById('${inputId}').value='${esc(s)}';document.getElementById('${dropdownId}').classList.add('hidden')" class="w-full text-left px-3 py-2 text-xs font-semibold hover:bg-amber-50">
+        ${esc(s)}
+      </button>
+    `).join('');
+    box.classList.remove('hidden');
   }
 
   function renderSupplierAutocomplete(query) {
@@ -1272,64 +2068,66 @@
 
   async function submitDistributorLog(e) {
     e.preventDefault();
-    const supplierRaw = document.getElementById('dist-supplier-name').value;
-    const supCheck = validateCustomerName(supplierRaw);
-    if (!supCheck.valid) {
-      showToast('Distributor / Supplier Name: ' + supCheck.msg, 'error');
-      return;
-    }
-    // Reuse canonical earlier supplier name if case-insensitive match exists
-    const existingSup = getUniqueSuppliers().find((s) => s.toLowerCase() === supCheck.value.toLowerCase());
-    const supplier = existingSup || supCheck.value;
+    return withFormLock(e.target, 'distributor-log', async () => {
+      const supplierRaw = document.getElementById('dist-supplier-name').value;
+      const supCheck = validateCustomerName(supplierRaw);
+      if (!supCheck.valid) {
+        showToast('Distributor / Supplier Name: ' + supCheck.msg, 'error');
+        return;
+      }
+      const existingSup = getUniqueSuppliers().find((s) => s.toLowerCase() === supCheck.value.toLowerCase());
+      const supplier = existingSup || supCheck.value;
 
-    const billNo = document.getElementById('dist-bill-no').value.trim();
-    const itemId = document.getElementById('dist-item-id').value;
-    const qtyCheck = validateIntegerStock(document.getElementById('dist-qty').value, 'Qty Added', 1);
-    if (!qtyCheck.valid) {
-      showToast(qtyCheck.msg, 'error');
-      return;
-    }
-    const priceCheck = validateMRPAndBuyRate(
-      document.getElementById('dist-sell-mrp').value,
-      document.getElementById('dist-buy-rate').value
-    );
-    if (!priceCheck.valid) {
-      showToast(priceCheck.msg, 'error');
-      return;
-    }
+      const billNo = document.getElementById('dist-bill-no').value.trim();
+      const itemId = document.getElementById('dist-item-id').value;
+      const qtyCheck = validateIntegerStock(document.getElementById('dist-qty').value, 'Qty Added', 1);
+      if (!qtyCheck.valid) {
+        showToast(qtyCheck.msg, 'error');
+        return;
+      }
+      const priceCheck = validateMRPAndBuyRate(
+        document.getElementById('dist-sell-mrp').value,
+        document.getElementById('dist-buy-rate').value
+      );
+      if (!priceCheck.valid) {
+        showToast(priceCheck.msg, 'error');
+        return;
+      }
 
-    const qty = qtyCheck.value;
-    const buyRate = priceCheck.buyRate;
-    const sellMrp = priceCheck.mrp;
+      const qty = qtyCheck.value;
+      const buyRate = priceCheck.buyRate;
+      const sellMrp = priceCheck.mrp;
 
-    const prod = state.products.find((p) => p.id === itemId);
-    if (!prod) {
-      showToast('Please select a valid Item / Variant from the dropdown.', 'error');
-      return;
-    }
+      const prod = state.products.find((p) => p.id === itemId);
+      if (!prod) {
+        showToast('Please select a valid Item / Variant from the dropdown.', 'error');
+        return;
+      }
 
-    prod.stock = Number(prod.stock || 0) + qty;
-    prod.buy_rate = buyRate;
-    prod.mrp = sellMrp;
-    await DuttaSync.saveRecord('products', prod);
+      prod.stock = Number(prod.stock || 0) + qty;
+      prod.buy_rate = buyRate;
+      prod.mrp = sellMrp;
+      prod.supplier_name = supplier;
+      await DuttaSync.saveRecord('products', prod);
 
-    const purchase = {
-      id: 'pur-' + Date.now(),
-      date_iso: new Date().toISOString(),
-      supplier_name: supplier,
-      supplier_bill_no: billNo,
-      product_id: prod.id,
-      product_label: `${prod.brand} ${prod.model_name} (${prod.size_spec})`,
-      qty_added: qty,
-      buy_rate: buyRate,
-      selling_mrp: sellMrp
-    };
-    await DuttaSync.saveRecord('purchases', purchase);
-    await loadAllFromIDB();
-    e.target.reset();
-    document.getElementById('dist-item-id').value = '';
-    renderAll();
-    showToast(`Added ${qty} pcs to ${prod.brand} ${prod.model_name}!`, 'success');
+      const purchase = {
+        id: 'pur-' + Date.now(),
+        date_iso: new Date().toISOString(),
+        supplier_name: supplier,
+        supplier_bill_no: billNo,
+        product_id: prod.id,
+        product_label: `${prod.brand} ${prod.model_name} (${prod.size_spec})`,
+        qty_added: qty,
+        buy_rate: buyRate,
+        selling_mrp: sellMrp
+      };
+      await DuttaSync.saveRecord('purchases', purchase);
+      await loadAllFromIDB();
+      e.target.reset();
+      document.getElementById('dist-item-id').value = '';
+      renderAll();
+      showToast(`Added ${qty} pcs to ${prod.brand} ${prod.model_name}!`, 'success');
+    });
   }
 
   // Add New SKU Modal with Unique Item Check
@@ -1361,6 +2159,11 @@
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Category</label>
           <select id="add-cat" onchange="App.onAddCatChange()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">${catOpts}</select>
+        </div>
+        <div class="relative">
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Distributor / Supplier Name *</label>
+          <input id="add-supplier" type="text" autocomplete="off" required placeholder="Type or select supplier..." oninput="App.renderGenericSupplierAutocomplete('add-supplier','add-supplier-dropdown')" onfocus="App.renderGenericSupplierAutocomplete('add-supplier','add-supplier-dropdown')" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          <div id="add-supplier-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-40 overflow-y-auto divide-y divide-slate-100"></div>
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
@@ -1620,50 +2423,78 @@
 
   async function submitNewItem(e) {
     e.preventDefault();
-    if (checkDuplicateSKU()) return;
+    return withFormLock(e.target, 'add-new-sku', async () => {
+      if (checkDuplicateSKU()) return;
 
-    const stockCheck = validateIntegerStock(document.getElementById('add-stock').value, 'Opening Stock Qty', 0);
-    if (!stockCheck.valid) {
-      showToast(stockCheck.msg, 'error');
-      return;
-    }
-    const minCheck = validateIntegerStock(document.getElementById('add-min').value, 'Min Alert', 0);
-    if (!minCheck.valid) {
-      showToast(minCheck.msg, 'error');
-      return;
-    }
-    const priceCheck = validateMRPAndBuyRate(
-      document.getElementById('add-mrp').value,
-      document.getElementById('add-buy-rate').value
-    );
-    if (!priceCheck.valid) {
-      showToast(priceCheck.msg, 'error');
-      return;
-    }
+      const supCheck = validateCustomerName(document.getElementById('add-supplier').value);
+      if (!supCheck.valid) {
+        showToast('Distributor / Supplier Name: ' + supCheck.msg, 'error');
+        return;
+      }
+      const existingSup = getUniqueSuppliers().find((s) => s.toLowerCase() === supCheck.value.toLowerCase());
+      const supplier = existingSup || supCheck.value;
 
-    const newProd = {
-      id: 'sku-' + Date.now(),
-      category: document.getElementById('add-cat').value,
-      brand: document.getElementById('add-brand').value.trim(),
-      model_name: document.getElementById('add-model').value.trim(),
-      size_spec: document.getElementById('add-size').value.trim(),
-      hsn: document.getElementById('add-hsn').value.trim(),
-      gst_rate: Number(document.getElementById('add-gst').value) || 0,
-      mrp: priceCheck.mrp,
-      buy_rate: priceCheck.buyRate,
-      stock: stockCheck.value,
-      min_alert: minCheck.value,
-      warranty_months: parseInt(document.getElementById('add-warranty').value, 10) || 0
-    };
-    await DuttaSync.saveRecord('products', newProd);
-    await loadAllFromIDB();
-    closeModal();
-    renderAll();
-    showToast('New SKU added!', 'success');
+      const stockCheck = validateIntegerStock(document.getElementById('add-stock').value, 'Opening Stock Qty', 0);
+      if (!stockCheck.valid) {
+        showToast(stockCheck.msg, 'error');
+        return;
+      }
+      const minCheck = validateIntegerStock(document.getElementById('add-min').value, 'Min Alert', 0);
+      if (!minCheck.valid) {
+        showToast(minCheck.msg, 'error');
+        return;
+      }
+      const priceCheck = validateMRPAndBuyRate(
+        document.getElementById('add-mrp').value,
+        document.getElementById('add-buy-rate').value
+      );
+      if (!priceCheck.valid) {
+        showToast(priceCheck.msg, 'error');
+        return;
+      }
+
+      const newProd = {
+        id: 'sku-' + Date.now(),
+        category: document.getElementById('add-cat').value,
+        brand: document.getElementById('add-brand').value.trim(),
+        model_name: document.getElementById('add-model').value.trim(),
+        size_spec: document.getElementById('add-size').value.trim(),
+        hsn: document.getElementById('add-hsn').value.trim(),
+        gst_rate: Number(document.getElementById('add-gst').value) || 0,
+        mrp: priceCheck.mrp,
+        buy_rate: priceCheck.buyRate,
+        stock: stockCheck.value,
+        min_alert: minCheck.value,
+        warranty_months: parseInt(document.getElementById('add-warranty').value, 10) || 0,
+        supplier_name: supplier
+      };
+      await DuttaSync.saveRecord('products', newProd);
+      await loadAllFromIDB();
+      closeModal();
+      renderAll();
+      showToast('New SKU added!', 'success');
+    });
   }
 
-  function getStockSummaryRows(sortOrder = 'high-to-low') {
-    const rows = state.products.map((p) => {
+  function getFilteredStockProducts() {
+    const q = (document.getElementById('stock-filter-search')?.value || '').trim().toLowerCase();
+    const cat = document.getElementById('stock-filter-category')?.value || 'ALL';
+    const df = (document.getElementById('stock-date-filter')?.value || '').trim();
+
+    return state.products.filter((p) => {
+      if (cat !== 'ALL' && p.category !== cat) return false;
+      if (df) {
+        const pDate = p.updated_at ? getLocalDateStr(p.updated_at) : '';
+        if (pDate !== df) return false;
+      }
+      if (!q) return true;
+      return `${p.brand} ${p.model_name} ${p.size_spec} ${p.hsn} ${p.category}`.toLowerCase().includes(q);
+    });
+  }
+
+  function getStockSummaryRows(sortOrder = 'table') {
+    const filtered = getFilteredStockProducts();
+    const rows = filtered.map((p) => {
       const qty = Number(p.stock || 0);
       const min = Number(p.min_alert || 0);
       const buy = Number(p.buy_rate || 0);
@@ -1696,15 +2527,35 @@
 
     if (sortOrder === 'low-to-high') {
       rows.sort((a, b) => a.qty - b.qty || (a.p.brand + a.p.model_name).localeCompare(b.p.brand + b.p.model_name));
-    } else {
+    } else if (sortOrder === 'high-to-low') {
       rows.sort((a, b) => b.qty - a.qty || (a.p.brand + a.p.model_name).localeCompare(b.p.brand + b.p.model_name));
+    } else {
+      // Match current table sort
+      const dir = state.stockSortDir === 'asc' ? 1 : -1;
+      rows.sort((a, b) => {
+        switch (state.stockSortBy) {
+          case 'name':
+            return dir * `${a.p.brand} ${a.p.model_name}`.localeCompare(`${b.p.brand} ${b.p.model_name}`);
+          case 'hsn':
+            return dir * String(a.p.hsn || '').localeCompare(String(b.p.hsn || ''));
+          case 'buy_rate':
+            return dir * (a.buy - b.buy);
+          case 'mrp':
+            return dir * (a.mrp - b.mrp);
+          case 'stock':
+            return dir * (a.qty - b.qty);
+          case 'updated_at':
+          default:
+            return dir * (new Date(a.p.updated_at || 0) - new Date(b.p.updated_at || 0));
+        }
+      });
     }
     return rows;
   }
 
-  function buildStockReportHTML(sortOrder = 'high-to-low', forExcel = false) {
+  function buildStockReportHTML(sortOrder = 'table', forExcel = false) {
     const rows = getStockSummaryRows(sortOrder);
-    const nowStr = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    const nowStr = fmtDateTimeIST();
     const totalQty = rows.reduce((s, r) => s + r.qty, 0);
     const totalBuy = rows.reduce((s, r) => s + r.buyVal, 0);
     const totalMrp = rows.reduce((s, r) => s + r.mrpVal, 0);
@@ -1724,15 +2575,16 @@
         </div>
         <table border="${forExcel ? '1' : '0'}" style="width:100%; border-collapse:collapse; font-size:11px;">
           <thead>
-            <tr style="background:#0f172a; color:#ffffff;">
-              <th style="padding:6px; text-align:left;">#</th>
+            <tr style="background:#f8fafc; color:#334155; border-bottom:1.5px solid #94a3b8;">
+              <th style="padding:6px; text-align:left;">Sl No</th>
               <th style="padding:6px; text-align:left;">Item / Variant</th>
-              <th style="padding:6px; text-align:left;">Category</th>
-              <th style="padding:6px; text-align:left;">HSN</th>
-              <th style="padding:6px; text-align:right;">Buy ₹</th>
+              <th style="padding:6px; text-align:left;">Distributor / Supplier</th>
+              <th style="padding:6px; text-align:left;">HSN / GST</th>
+              <th style="padding:6px; text-align:left;">Updated</th>
+              <th style="padding:6px; text-align:right;">Buy Rate ₹</th>
               <th style="padding:6px; text-align:right;">MRP ₹</th>
               <th style="padding:6px; text-align:right;">Stock</th>
-              <th style="padding:6px; text-align:right;">Min</th>
+              <th style="padding:6px; text-align:right;">Buy Val ₹</th>
               <th style="padding:6px; text-align:right;">MRP Val ₹</th>
               <th style="padding:6px; text-align:center;">Refill Status</th>
             </tr>
@@ -1741,13 +2593,14 @@
             ${rows.map((r, i) => `
               <tr style="background:${r.rowBg}; border-bottom:1px solid #cbd5e1;">
                 <td style="padding:5px;">${i + 1}</td>
-                <td style="padding:5px;"><b>${esc(r.p.brand)} ${esc(r.p.model_name)}</b> ${r.p.size_spec ? '(' + esc(r.p.size_spec) + ')' : ''}</td>
-                <td style="padding:5px;">${esc(r.p.category)}</td>
-                <td style="padding:5px;">${esc(r.p.hsn)}</td>
+                <td style="padding:5px;"><b>${esc(r.p.brand)} ${esc(r.p.model_name)}</b> ${r.p.size_spec ? '(' + esc(r.p.size_spec) + ')' : ''} <span style="color:#64748b;font-size:10px;">[${esc(r.p.category)}]</span></td>
+                <td style="padding:5px;">${esc(r.p.supplier_name || '-')}</td>
+                <td style="padding:5px;">${esc(r.p.hsn)} (${r.p.gst_rate}%)</td>
+                <td style="padding:5px;">${fmtDate(r.p.updated_at)}</td>
                 <td style="padding:5px; text-align:right;">${r.buy.toFixed(2)}</td>
                 <td style="padding:5px; text-align:right;">${r.mrp.toFixed(2)}</td>
-                <td style="padding:5px; text-align:right; font-weight:800; color:${r.badgeText};">${r.qty}</td>
-                <td style="padding:5px; text-align:right;">${r.min}</td>
+                <td style="padding:5px; text-align:right; font-weight:800; color:${r.badgeText};">${r.qty} (Min ${r.min})</td>
+                <td style="padding:5px; text-align:right;">${r.buyVal.toFixed(2)}</td>
                 <td style="padding:5px; text-align:right;">${r.mrpVal.toFixed(2)}</td>
                 <td style="padding:5px; text-align:center;">
                   <span style="background:${r.badgeBg}; color:${r.badgeText}; padding:2px 6px; border-radius:4px; font-weight:700; font-size:10px;">${r.statusLabel}</span>
@@ -1755,11 +2608,11 @@
               </tr>
             `).join('')}
             <tr style="background:#e2e8f0; font-weight:800; border-top:2px solid #0f172a;">
-              <td colspan="6" style="padding:6px; text-align:right;">TOTAL (Scrap Batteries: ${state.shop.scrap_battery_stock || 0})</td>
-              <td style="padding:6px; text-align:right;">${totalQty}</td>
-              <td style="padding:6px;"></td>
+              <td colspan="7" style="padding:6px; text-align:right;">TOTAL (${rows.length} SKUs • Scrap Batteries: ${state.shop.scrap_battery_stock || 0})</td>
+              <td style="padding:6px; text-align:right;">${totalQty} pcs</td>
+              <td style="padding:6px; text-align:right;">${totalBuy.toFixed(2)}</td>
               <td style="padding:6px; text-align:right;">${totalMrp.toFixed(2)}</td>
-              <td style="padding:6px; text-align:center;">Buy Val: ${fmtINR(totalBuy)}</td>
+              <td style="padding:6px;"></td>
             </tr>
           </tbody>
         </table>
@@ -1767,16 +2620,16 @@
     `;
   }
 
-  function openStockSummaryModal(sortOrder = 'high-to-low') {
-    if (state.products.length === 0) {
-      showToast('No stock items to export.', 'warning');
+  function openStockSummaryModal(sortOrder = 'table') {
+    const rows = getStockSummaryRows(sortOrder);
+    if (rows.length === 0) {
+      showToast('No matching stock items to export.', 'warning');
       return;
     }
-    const rows = getStockSummaryRows(sortOrder);
     const critCount = rows.filter((r) => r.level === 'critical').length;
     const lowCount = rows.filter((r) => r.level === 'low').length;
     const okCount = rows.filter((r) => r.level === 'healthy').length;
-    const nowStr = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    const nowStr = fmtDateTimeIST();
 
     openModal(`
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -1795,6 +2648,7 @@
 
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <select id="stock-export-sort" onchange="App.openStockSummaryModal(this.value)" class="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold bg-white">
+          <option value="table" ${sortOrder === 'table' ? 'selected' : ''}>Sort: Same as Table</option>
           <option value="high-to-low" ${sortOrder === 'high-to-low' ? 'selected' : ''}>Sort: High to Low Stock</option>
           <option value="low-to-high" ${sortOrder === 'low-to-high' ? 'selected' : ''}>Sort: Refill Needed First (Low to High)</option>
         </select>
@@ -1817,7 +2671,7 @@
     `);
   }
 
-  function downloadStockExcel(sortOrder = 'high-to-low') {
+  function downloadStockExcel(sortOrder = 'table') {
     const html = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
       <head><meta charset="UTF-8" /></head>
@@ -1829,33 +2683,35 @@
     showToast('Excel (.xls) Stock Summary downloaded!', 'success');
   }
 
-  function printStockSummaryPDF(sortOrder = 'high-to-low') {
+  function printStockSummaryPDF(sortOrder = 'table') {
     document.getElementById('print-area').innerHTML = buildStockReportHTML(sortOrder, false);
     window.print();
   }
 
-  function exportStockSummaryCSV(sortOrder = 'high-to-low') {
-    if (state.products.length === 0) {
-      showToast('No stock items to export.', 'warning');
+  function exportStockSummaryCSV(sortOrder = 'table') {
+    const rowsData = getStockSummaryRows(sortOrder);
+    if (rowsData.length === 0) {
+      showToast('No matching stock items to export.', 'warning');
       return;
     }
-    const rowsData = getStockSummaryRows(sortOrder);
-    const nowStr = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
-    const headers = ['Category', 'Brand', 'Model Name', 'Size / Variant', 'HSN', 'GST %', 'Buy Rate (INR)', 'MRP (INR)', 'Stock Qty', 'Min Alert', 'Buy Value (INR)', 'MRP Value (INR)', 'Refill Status'];
+    const nowStr = fmtDateTimeIST();
+    const headers = ['Sl No', 'Item / Variant', 'Distributor / Supplier', 'Category', 'HSN', 'GST %', 'Updated', 'Buy Rate (INR)', 'MRP (INR)', 'Stock Qty', 'Min Alert', 'Buy Value (INR)', 'MRP Value (INR)', 'Refill Status'];
     let totalQty = 0, totalBuyVal = 0, totalMrpVal = 0;
 
     const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = rowsData.map((r) => {
+    const rows = rowsData.map((r, i) => {
       totalQty += r.qty;
       totalBuyVal += r.buyVal;
       totalMrpVal += r.mrpVal;
+      const itemLabel = `${r.p.brand} ${r.p.model_name}${r.p.size_spec ? ' (' + r.p.size_spec + ')' : ''}`;
       return [
+        i + 1,
+        csvEsc(itemLabel),
+        csvEsc(r.p.supplier_name || '-'),
         csvEsc(r.p.category),
-        csvEsc(r.p.brand),
-        csvEsc(r.p.model_name),
-        csvEsc(r.p.size_spec),
         csvEsc(r.p.hsn),
         r.p.gst_rate,
+        csvEsc(fmtDate(r.p.updated_at)),
         r.buy.toFixed(2),
         r.mrp.toFixed(2),
         r.qty,
@@ -1867,7 +2723,7 @@
     });
 
     rows.push([
-      '"TOTAL"', `"Generated: ${nowStr}"`, '""', '""', '""', '', '', '',
+      '"TOTAL"', `"Generated: ${nowStr}"`, '""', '""', '""', '', '""', '', '',
       totalQty, '', totalBuyVal.toFixed(2), totalMrpVal.toFixed(2), `"Scrap Battery: ${state.shop.scrap_battery_stock || 0}"`
     ]);
 
@@ -1875,6 +2731,108 @@
     const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
     downloadFile(csv, `Dutta_Enterprise_Stock_Summary_${stamp}.csv`, 'text/csv;charset=utf-8');
     showToast('Stock & Price Summary CSV exported!', 'success');
+  }
+
+  function openEditSkuModal(productId) {
+    const p = state.products.find((x) => x.id === productId);
+    if (!p) return;
+    openModal(`
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold text-slate-900">Edit SKU / Price</h2>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+      <form onsubmit="App.submitEditSku(event, '${esc(p.id)}')" class="space-y-3">
+        <div class="relative">
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Distributor / Supplier Name *</label>
+          <input id="esku-supplier" type="text" autocomplete="off" required value="${esc(p.supplier_name || '')}" placeholder="Type or select supplier..." oninput="App.renderGenericSupplierAutocomplete('esku-supplier','esku-supplier-dropdown')" onfocus="App.renderGenericSupplierAutocomplete('esku-supplier','esku-supplier-dropdown')" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          <div id="esku-supplier-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-40 overflow-y-auto divide-y divide-slate-100"></div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Brand *</label>
+            <input id="esku-brand" type="text" required value="${esc(p.brand)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Model Name *</label>
+            <input id="esku-model" type="text" required value="${esc(p.model_name)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Size / Variant</label>
+            <input id="esku-size" type="text" value="${esc(p.size_spec || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">HSN Code *</label>
+            <input id="esku-hsn" type="text" required value="${esc(p.hsn)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">GST %</label>
+            <input id="esku-gst" type="number" min="0" max="28" value="${p.gst_rate}" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Buy Rate (₹)</label>
+            <input id="esku-buy" type="number" step="0.01" min="0" value="${p.buy_rate || 0}" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">MRP (₹) *</label>
+            <input id="esku-mrp" type="number" step="0.01" min="1" required value="${p.mrp}" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Min Alert *</label>
+            <input id="esku-min" type="number" step="1" min="0" required value="${p.min_alert}" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
+          </div>
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">Save SKU Changes</button>
+      </form>
+    `);
+  }
+
+  async function submitEditSku(e, productId) {
+    e.preventDefault();
+    return withFormLock(e.target, 'edit-sku-' + productId, async () => {
+      const p = state.products.find((x) => x.id === productId);
+      if (!p) return;
+
+      const minCheck = validateIntegerStock(document.getElementById('esku-min').value, 'Min Alert', 0);
+      if (!minCheck.valid) {
+        showToast(minCheck.msg, 'error');
+        return;
+      }
+      const priceCheck = validateMRPAndBuyRate(
+        document.getElementById('esku-mrp').value,
+        document.getElementById('esku-buy').value
+      );
+      if (!priceCheck.valid) {
+        showToast(priceCheck.msg, 'error');
+        return;
+      }
+
+      const supCheck = validateCustomerName(document.getElementById('esku-supplier').value);
+      if (!supCheck.valid) {
+        showToast('Distributor / Supplier Name: ' + supCheck.msg, 'error');
+        return;
+      }
+      const existingSup = getUniqueSuppliers().find((s) => s.toLowerCase() === supCheck.value.toLowerCase());
+      p.supplier_name = existingSup || supCheck.value;
+
+      p.brand = document.getElementById('esku-brand').value.trim();
+      p.model_name = document.getElementById('esku-model').value.trim();
+      p.size_spec = document.getElementById('esku-size').value.trim();
+      p.hsn = document.getElementById('esku-hsn').value.trim();
+      p.gst_rate = Number(document.getElementById('esku-gst').value) || 0;
+      p.buy_rate = priceCheck.buyRate;
+      p.mrp = priceCheck.mrp;
+      p.min_alert = minCheck.value;
+
+      await DuttaSync.saveRecord('products', p);
+      await loadAllFromIDB();
+      closeModal();
+      renderAll();
+      showToast(`Updated ${p.brand} ${p.model_name}!`, 'success');
+    });
   }
 
   function openStockInModal(productId) {
@@ -1905,75 +2863,413 @@
 
   async function submitQuickStockIn(e, productId) {
     e.preventDefault();
-    const p = state.products.find((x) => x.id === productId);
-    if (!p) return;
-    const qtyCheck = validateIntegerStock(document.getElementById('qsi-qty').value, 'Add Quantity', 1);
-    if (!qtyCheck.valid) {
-      showToast(qtyCheck.msg, 'error');
-      return;
-    }
-    const priceCheck = validateMRPAndBuyRate(document.getElementById('qsi-mrp').value, p.buy_rate || 0);
-    if (!priceCheck.valid) {
-      showToast(priceCheck.msg, 'error');
-      return;
-    }
-    p.stock = Number(p.stock || 0) + qtyCheck.value;
-    p.mrp = priceCheck.mrp;
-    await DuttaSync.saveRecord('products', p);
-    await loadAllFromIDB();
-    closeModal();
-    renderAll();
-    showToast(`Added ${qtyCheck.value} pcs to ${p.brand} ${p.model_name}`, 'success');
+    return withFormLock(e.target, 'quick-stock-in-' + productId, async () => {
+      const p = state.products.find((x) => x.id === productId);
+      if (!p) return;
+      const qtyCheck = validateIntegerStock(document.getElementById('qsi-qty').value, 'Add Quantity', 1);
+      if (!qtyCheck.valid) {
+        showToast(qtyCheck.msg, 'error');
+        return;
+      }
+      const priceCheck = validateMRPAndBuyRate(document.getElementById('qsi-mrp').value, p.buy_rate || 0);
+      if (!priceCheck.valid) {
+        showToast(priceCheck.msg, 'error');
+        return;
+      }
+      p.stock = Number(p.stock || 0) + qtyCheck.value;
+      p.mrp = priceCheck.mrp;
+      await DuttaSync.saveRecord('products', p);
+      await loadAllFromIDB();
+      closeModal();
+      renderAll();
+      showToast(`Added ${qtyCheck.value} pcs to ${p.brand} ${p.model_name}`, 'success');
+    });
   }
 
   // =========================================================================
   // SCREEN 4: CUSTOMER UDHAR KHATA
   // =========================================================================
-  function renderKhata() {
-    const q = (document.getElementById('khata-search').value || '').trim().toLowerCase();
-    const list = state.customers.filter((c) => {
-      if (!q) return true;
-      return (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q);
+  function getKhataTableRows(query = '', dateFilter = '') {
+    const q = (query || '').trim().toLowerCase();
+    const df = (dateFilter || '').trim();
+
+    // Map each customer to their latest invoice/order ID and latest date
+    const enriched = state.customers.map((c) => {
+      const custInvoices = state.invoices
+        .filter((inv) => inv.customer_id === c.id || (c.phone && inv.customer_phone === c.phone))
+        .sort((a, b) => new Date(b.date_iso) - new Date(a.date_iso));
+
+      const latestInv = custInvoices[0] || null;
+      const paymentDates = (c.payment_history || []).map((ph) => new Date(ph.payment_date || ph.date || 0).getTime());
+      const paidInvDates = custInvoices.filter((i) => i.payment_status === 'Paid').map((i) => new Date(i.paid_date || i.date_iso || 0).getTime());
+      const latestPayTs = Math.max(0, ...paymentDates, ...paidInvDates);
+      const latestInvTs = latestInv ? new Date(latestInv.date_iso).getTime() : 0;
+      const updatedTs = c.updated_at ? new Date(c.updated_at).getTime() : 0;
+      const latestTs = Math.max(latestInvTs, latestPayTs, updatedTs);
+      const invDateIso = latestInv ? latestInv.date_iso : '';
+      const paidDateIso = latestPayTs ? new Date(latestPayTs).toISOString() : '';
+      const latestDateIso = latestTs ? new Date(latestTs).toISOString() : '';
+      const latestLocalDate = latestTs ? getLocalDateStr(latestTs) : '';
+
+      return {
+        c,
+        orderId: latestInv ? latestInv.invoice_no : '-',
+        dbId: c.id || '-',
+        invDateIso,
+        invTs: latestInvTs,
+        paidDateIso,
+        paidTs: latestPayTs,
+        latestDateIso,
+        latestLocalDate,
+        latestTs
+      };
     });
 
-    document.getElementById('khata-list').innerHTML = list.length
-      ? list.map((c) => {
-          const due = Number(c.balance_due || 0);
-          return `
-            <div class="bg-white p-4 rounded-2xl border ${due > 0 ? 'border-rose-200' : 'border-slate-200'} shadow-sm space-y-3">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <h3 class="font-bold text-slate-900 text-sm sm:text-base">${esc(c.name)}</h3>
-                  <div class="text-xs text-slate-500">${esc(c.phone)} ${c.vehicle_no ? '• ' + esc(c.vehicle_no) : ''}</div>
-                </div>
-                <span class="px-2.5 py-1 rounded-full text-xs font-extrabold ${due > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
-                  ${due > 0 ? 'Due: ' + fmtINR(due) : 'Settled'}
-                </span>
-              </div>
-              <div class="grid grid-cols-3 gap-2 text-center bg-slate-50 p-2.5 rounded-xl text-xs">
-                <div><div class="text-[10px] text-slate-500">Total Billed</div><div class="font-bold">${fmtINR(c.total_billed)}</div></div>
-                <div><div class="text-[10px] text-slate-500">Total Paid</div><div class="font-bold text-emerald-700">${fmtINR(c.total_paid)}</div></div>
-                <div><div class="text-[10px] text-slate-500">Balance Due</div><div class="font-bold text-rose-600">${fmtINR(due)}</div></div>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                ${due > 0 ? `
-                  <button onclick="App.openRecordPaymentModal('${esc(c.id)}')" class="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">
-                    Record Payment
-                  </button>
-                  <button onclick="App.sendUdharWhatsApp('${esc(c.id)}')" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1">
-                    <i data-lucide="message-circle" class="w-3.5 h-3.5"></i> WhatsApp Reminder
-                  </button>
-                ` : '<div class="text-[11px] text-slate-400">No pending balance.</div>'}
-              </div>
+    const filtered = enriched.filter((row) => {
+      if (df && row.latestLocalDate !== df) return false;
+      if (!q) return true;
+      return `${row.c.name} ${row.c.phone} ${row.orderId} ${row.dbId}`.toLowerCase().includes(q);
+    });
+
+    // Sort based on khataSortBy & khataSortDir
+    const dir = state.khataSortDir === 'asc' ? 1 : -1;
+    filtered.sort((a, b) => {
+      switch (state.khataSortBy) {
+        case 'order':
+          return dir * String(a.orderId).localeCompare(String(b.orderId));
+        case 'name':
+          return dir * String(a.c.name || '').localeCompare(String(b.c.name || ''));
+        case 'billed':
+          return dir * (Number(a.c.total_billed || 0) - Number(b.c.total_billed || 0));
+        case 'paid':
+          return dir * (Number(a.c.total_paid || 0) - Number(b.c.total_paid || 0));
+        case 'due':
+          return dir * (Number(a.c.balance_due || 0) - Number(b.c.balance_due || 0));
+        case 'inv_date':
+          return dir * (a.invTs - b.invTs);
+        case 'paid_date':
+          return dir * (a.paidTs - b.paidTs);
+        case 'date':
+        default:
+          return dir * (a.latestTs - b.latestTs);
+      }
+    });
+    return filtered;
+  }
+
+  function toggleKhataSort(col) {
+    if (state.khataSortBy === col) {
+      state.khataSortDir = state.khataSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      state.khataSortBy = col;
+      state.khataSortDir = col === 'name' || col === 'order' ? 'asc' : 'desc';
+    }
+    state.khataPage = 1;
+    renderKhata();
+  }
+
+  function clearKhataDate() {
+    const el = document.getElementById('khata-date-filter');
+    if (el) el.value = '';
+    state.khataPage = 1;
+    renderKhata();
+  }
+
+  function setKhataPage(page) {
+    state.khataPage = Math.max(1, Number(page) || 1);
+    renderKhata();
+  }
+
+  function setKhataPageSize(size) {
+    state.khataPageSize = Math.max(1, Number(size) || 10);
+    state.khataPage = 1;
+    renderKhata();
+  }
+
+  function renderKhata() {
+    const q = (document.getElementById('khata-search').value || '').trim();
+    const df = (document.getElementById('khata-date-filter')?.value || '').trim();
+    const list = getKhataTableRows(q, df);
+    const pagBox = document.getElementById('khata-pagination');
+
+    if (list.length === 0) {
+      document.getElementById('khata-list').innerHTML =
+        '<div class="text-center py-8 text-slate-400 text-sm">No customer credit accounts found.</div>';
+      if (pagBox) pagBox.innerHTML = '';
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(list.length / state.khataPageSize));
+    if (state.khataPage > totalPages) state.khataPage = totalPages;
+    const startIdx = (state.khataPage - 1) * state.khataPageSize;
+    const pageItems = list.slice(startIdx, startIdx + state.khataPageSize);
+
+    let totBilled = 0, totPaid = 0, totDue = 0;
+    list.forEach((r) => {
+      totBilled += Number(r.c.total_billed || 0);
+      totPaid += Number(r.c.total_paid || 0);
+      totDue += Number(r.c.balance_due || 0);
+    });
+
+    const rowsHtml = pageItems.map((row, idx) => {
+      const c = row.c;
+      const slNo = startIdx + idx + 1;
+      const billed = Number(c.total_billed || 0);
+      const paid = Number(c.total_paid || 0);
+      const due = Number(c.balance_due || 0);
+
+      return `
+        <tr class="${due > 0 ? 'bg-rose-50/40' : 'bg-white'}">
+          <td class="font-semibold text-slate-500">${slNo}</td>
+          <td>
+            <span class="font-semibold text-slate-900">${esc(row.orderId)}</span>
+          </td>
+          <td class="text-slate-600">${row.invDateIso ? fmtDate(row.invDateIso) : '-'}</td>
+          <td>
+            <span class="font-semibold text-slate-900">${esc(c.name)}</span>
+            ${c.phone ? `<a href="tel:${esc(c.phone)}" title="Call ${esc(c.phone)}" class="inline-flex items-center gap-1 ml-1.5 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold"><i data-lucide="phone" class="w-3 h-3"></i>${esc(c.phone)}</a>` : ''}
+          </td>
+          <td class="text-right text-slate-700">${fmtINR(billed)}</td>
+          <td class="text-right text-emerald-700">${fmtINR(paid)}</td>
+          <td class="text-right">
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${due > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
+              ${due > 0 ? fmtINR(due) : 'Settled'}
+            </span>
+          </td>
+          <td class="text-slate-600">${row.paidDateIso ? fmtDate(row.paidDateIso) : '-'}</td>
+          <td class="text-right">
+            <div class="inline-flex items-center justify-end gap-1">
+              ${due > 0 ? `
+                <button onclick="App.openRecordPaymentModal('${esc(c.id)}')" title="Record Payment" aria-label="Record Payment" class="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white">
+                  <i data-lucide="indian-rupee" class="w-3.5 h-3.5"></i>
+                </button>
+                <button onclick="App.sendUdharWhatsApp('${esc(c.id)}')" title="WhatsApp Reminder" aria-label="WhatsApp Reminder" class="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white">
+                  <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+                </button>
+              ` : ''}
+              <button onclick="App.openEditCustomerModal('${esc(c.id)}')" title="Edit Customer" aria-label="Edit Customer" class="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200">
+                <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+              </button>
+              <button onclick="App.printCustomerLedger('${esc(c.id)}')" title="Print Statement" aria-label="Print Statement" class="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300">
+                <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+              </button>
+              <button onclick="App.openCustomerPdfModal('${esc(c.id)}')" title="Generate PDF Statement" aria-label="Generate PDF" class="p-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300">
+                <i data-lucide="file-down" class="w-3.5 h-3.5"></i>
+              </button>
             </div>
-          `;
-        }).join('')
-      : '<div class="col-span-full text-center py-8 text-slate-400 text-sm">No customer credit accounts found.</div>';
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    document.getElementById('khata-list').innerHTML = `
+      <table class="dt-table text-left">
+        <thead>
+          <tr>
+            <th>Sl No</th>
+            <th class="sortable" onclick="App.toggleKhataSort('order')">Invoice / Order No ${sortArrow(state.khataSortBy, 'order', state.khataSortDir)}</th>
+            <th class="sortable" onclick="App.toggleKhataSort('inv_date')">Invoice Date ${sortArrow(state.khataSortBy, 'inv_date', state.khataSortDir)}</th>
+            <th class="sortable" onclick="App.toggleKhataSort('name')">Customer ${sortArrow(state.khataSortBy, 'name', state.khataSortDir)}</th>
+            <th class="sortable text-right" onclick="App.toggleKhataSort('billed')">Billed Amount ${sortArrow(state.khataSortBy, 'billed', state.khataSortDir)}</th>
+            <th class="sortable text-right" onclick="App.toggleKhataSort('paid')">Paid ${sortArrow(state.khataSortBy, 'paid', state.khataSortDir)}</th>
+            <th class="sortable text-right" onclick="App.toggleKhataSort('due')">Balance Due ${sortArrow(state.khataSortBy, 'due', state.khataSortDir)}</th>
+            <th class="sortable" onclick="App.toggleKhataSort('paid_date')">Paid On ${sortArrow(state.khataSortBy, 'paid_date', state.khataSortDir)}</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+        <tfoot class="bg-slate-50 font-bold text-xs text-slate-800 border-t border-slate-300">
+          <tr>
+            <td colspan="4" class="text-right">TOTAL (${list.length} Customers)</td>
+            <td class="text-right">${fmtINR(totBilled)}</td>
+            <td class="text-right text-emerald-700">${fmtINR(totPaid)}</td>
+            <td class="text-right text-rose-700">${fmtINR(totDue)}</td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+    `;
+
+    if (pagBox) {
+      const endIdx = Math.min(list.length, startIdx + state.khataPageSize);
+      pagBox.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span>Showing <b>${startIdx + 1}–${endIdx}</b> of <b>${list.length}</b></span>
+          <select onchange="App.setKhataPageSize(this.value)" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+            <option value="25" ${state.khataPageSize === 25 ? 'selected' : ''}>25 / page</option>
+            <option value="50" ${state.khataPageSize === 50 ? 'selected' : ''}>50 / page</option>
+            <option value="100" ${state.khataPageSize === 100 ? 'selected' : ''}>100 / page</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" onclick="App.setKhataPage(${state.khataPage - 1})" ${state.khataPage <= 1 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+            ← Prev
+          </button>
+          <span class="px-2 font-semibold">Page ${state.khataPage} / ${totalPages}</span>
+          <button type="button" onclick="App.setKhataPage(${state.khataPage + 1})" ${state.khataPage >= totalPages ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+            Next →
+          </button>
+        </div>
+      `;
+    }
+    if (window.lucide) lucide.createIcons();
+  }
+
+  function buildKhataReportHTML(forExcel = false) {
+    const q = (document.getElementById('khata-search').value || '').trim();
+    const df = (document.getElementById('khata-date-filter')?.value || '').trim();
+    const list = getKhataTableRows(q, df);
+    const nowStr = fmtDateTimeIST();
+    let totBilled = 0, totPaid = 0, totDue = 0;
+
+    list.forEach((r) => {
+      totBilled += Number(r.c.total_billed || 0);
+      totPaid += Number(r.c.total_paid || 0);
+      totDue += Number(r.c.balance_due || 0);
+    });
+
+    return `
+      <div style="font-family:Arial,Helvetica,sans-serif; color:#0f172a;">
+        <div style="display:flex; justify-content:space-between; border-bottom:2px solid #0f172a; padding-bottom:8px; margin-bottom:10px;">
+          <div>
+            <div style="font-size:16px; font-weight:800;">${esc(state.shop.shop_name)} — CUSTOMER UDHAR KHATA</div>
+            <div style="font-size:11px; color:#475569;">GSTIN: ${esc(state.shop.gstin)} | Ph: ${esc(state.shop.phone)}</div>
+          </div>
+          <div style="text-align:right; font-size:11px;">
+            <div><b>Generated:</b> ${esc(nowStr)}</div>
+            <div><b>Total Due:</b> <span style="color:#b91c1c; font-weight:800;">${fmtINR(totDue)}</span></div>
+          </div>
+        </div>
+        <table border="${forExcel ? '1' : '0'}" style="width:100%; border-collapse:collapse; font-size:11px;">
+          <thead>
+            <tr style="background:#f8fafc; color:#334155; border-bottom:1.5px solid #94a3b8;">
+              <th style="padding:6px; text-align:left;">Sl No</th>
+              <th style="padding:6px; text-align:left;">Invoice / Order No</th>
+              <th style="padding:6px; text-align:left;">Invoice Date</th>
+              <th style="padding:6px; text-align:left;">Customer</th>
+              <th style="padding:6px; text-align:left;">Mobile</th>
+              <th style="padding:6px; text-align:right;">Billed Amount ₹</th>
+              <th style="padding:6px; text-align:right;">Paid ₹</th>
+              <th style="padding:6px; text-align:right;">Balance Due ₹</th>
+              <th style="padding:6px; text-align:left;">Paid On</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.map((r, i) => {
+              const due = Number(r.c.balance_due || 0);
+              return `
+                <tr style="background:${due > 0 ? '#fef2f2' : '#f0fdf4'}; border-bottom:1px solid #cbd5e1;">
+                  <td style="padding:5px;">${i + 1}</td>
+                  <td style="padding:5px; font-weight:700;">${esc(r.orderId)}</td>
+                  <td style="padding:5px;">${r.invDateIso ? fmtDate(r.invDateIso) : '-'}</td>
+                  <td style="padding:5px; font-weight:700;">${esc(r.c.name)}</td>
+                  <td style="padding:5px;">${esc(r.c.phone)}</td>
+                  <td style="padding:5px; text-align:right;">${Number(r.c.total_billed || 0).toFixed(2)}</td>
+                  <td style="padding:5px; text-align:right; color:#15803d;">${Number(r.c.total_paid || 0).toFixed(2)}</td>
+                  <td style="padding:5px; text-align:right; font-weight:800; color:${due > 0 ? '#b91c1c' : '#15803d'};">${due > 0 ? due.toFixed(2) : 'Settled'}</td>
+                  <td style="padding:5px;">${r.paidDateIso ? fmtDate(r.paidDateIso) : '-'}</td>
+                </tr>
+              `;
+            }).join('')}
+            <tr style="background:#e2e8f0; font-weight:800; border-top:2px solid #0f172a;">
+              <td colspan="5" style="padding:6px; text-align:right;">TOTAL (${list.length} Customers)</td>
+              <td style="padding:6px; text-align:right;">${totBilled.toFixed(2)}</td>
+              <td style="padding:6px; text-align:right; color:#15803d;">${totPaid.toFixed(2)}</td>
+              <td style="padding:6px; text-align:right; color:#b91c1c;">${totDue.toFixed(2)}</td>
+              <td style="padding:6px;"></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function exportKhataExcel() {
+    if (state.customers.length === 0) {
+      showToast('No Udhar Khata records to export.', 'warning');
+      return;
+    }
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="UTF-8" /></head>
+      <body>${buildKhataReportHTML(true)}</body>
+      </html>
+    `;
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile('\uFEFF' + html, `Dutta_Enterprise_Udhar_Khata_${stamp}.xls`, 'application/vnd.ms-excel;charset=utf-8');
+    showToast('Udhar Khata Excel (.xls) downloaded!', 'success');
+  }
+
+  function printKhataPDF() {
+    if (state.customers.length === 0) {
+      showToast('No Udhar Khata records to print.', 'warning');
+      return;
+    }
+    document.getElementById('print-area').innerHTML = buildKhataReportHTML(false);
+    window.print();
+  }
+
+  function exportKhataCSV() {
+    const q = (document.getElementById('khata-search').value || '').trim();
+    const df = (document.getElementById('khata-date-filter')?.value || '').trim();
+    const list = getKhataTableRows(q, df);
+    if (list.length === 0) {
+      showToast('No Udhar Khata records to export.', 'warning');
+      return;
+    }
+    const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['Sl No', 'Invoice / Order No', 'Invoice Date', 'Customer', 'Mobile', 'Vehicle No', 'Billed Amount (INR)', 'Paid (INR)', 'Balance Due (INR)', 'Paid On'];
+    let totBilled = 0, totPaid = 0, totDue = 0;
+    const rows = list.map((r, i) => {
+      const billed = Number(r.c.total_billed || 0);
+      const paid = Number(r.c.total_paid || 0);
+      const due = Number(r.c.balance_due || 0);
+      totBilled += billed;
+      totPaid += paid;
+      totDue += due;
+      return [
+        i + 1,
+        csvEsc(r.orderId),
+        csvEsc(r.invDateIso ? fmtDate(r.invDateIso) : '-'),
+        csvEsc(r.c.name),
+        csvEsc(r.c.phone),
+        csvEsc(r.c.vehicle_no || ''),
+        billed.toFixed(2),
+        paid.toFixed(2),
+        due > 0 ? due.toFixed(2) : 'Settled',
+        csvEsc(r.paidDateIso ? fmtDate(r.paidDateIso) : '-')
+      ];
+    });
+    rows.push(['"TOTAL"', `"${list.length} Customers"`, '""', '""', '""', '""', totBilled.toFixed(2), totPaid.toFixed(2), totDue.toFixed(2), '""']);
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile(csv, `Dutta_Enterprise_Udhar_Khata_${stamp}.csv`, 'text/csv;charset=utf-8');
+    showToast('Udhar Khata CSV exported!', 'success');
+  }
+
+  function getCustomerMinInvoiceDate(cust) {
+    const custInvoices = state.invoices.filter(
+      (inv) => inv.customer_id === cust.id || (cust.phone && inv.customer_phone === cust.phone)
+    );
+    const pending = custInvoices.filter((inv) => inv.payment_status !== 'Paid');
+    const source = pending.length ? pending : custInvoices;
+    const dates = source
+      .map((inv) => (inv.date_iso ? getLocalDateStr(inv.date_iso) : ''))
+      .filter(Boolean)
+      .sort();
+    return dates[0] || '';
   }
 
   function openRecordPaymentModal(custId) {
     const c = state.customers.find((x) => x.id === custId);
     if (!c) return;
+    const today = getLocalDateStr();
+    const minInvDate = getCustomerMinInvoiceDate(c);
+    if (!minInvDate) {
+      showToast('Cannot record payment without an invoice for this customer.', 'error');
+      return;
+    }
+    const defaultPayDate = today < minInvDate ? minInvDate : today;
     openModal(`
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-lg font-bold text-slate-900">Record Udhar Payment</h2>
@@ -1982,53 +3278,390 @@
       <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 mb-3 text-xs">
         <div class="font-bold text-slate-900">${esc(c.name)} (${esc(c.phone)})</div>
         <div class="text-rose-700 font-bold mt-0.5">Balance Due: ${fmtINR(c.balance_due)}</div>
+        ${minInvDate ? `<div class="text-[11px] text-slate-600 mt-0.5">Invoice Date: <b>${fmtDate(minInvDate)}</b></div>` : ''}
       </div>
       <form onsubmit="App.submitUdharPayment(event, '${esc(c.id)}')" class="space-y-3">
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Amount Received (₹) *</label>
           <input id="pay-amt" type="number" step="0.01" min="1" max="${c.balance_due}" required value="${c.balance_due}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold" />
         </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Mode</label>
-          <select id="pay-mode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
-            <option value="Cash">Cash</option>
-            <option value="UPI">UPI</option>
-            <option value="Card">Card</option>
-          </select>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Date *</label>
+            <input id="pay-date" type="date" required value="${defaultPayDate}" ${minInvDate ? `min="${minInvDate}"` : ''} max="${today}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Mode</label>
+            <select id="pay-mode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Card">Card</option>
+            </select>
+          </div>
         </div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">Save Payment</button>
+        <button id="btn-pay-review" type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">Save Payment</button>
+        <div id="pay-confirm-box" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5">
+          <div id="pay-confirm-text" class="text-xs font-bold text-amber-950"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="App.confirmUdharPayment('${esc(c.id)}')" class="py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">
+              Yes, Confirm Payment
+            </button>
+            <button type="button" onclick="App.cancelUdharConfirm()" class="py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold text-xs">
+              No, Edit
+            </button>
+          </div>
+        </div>
       </form>
     `);
   }
 
-  async function submitUdharPayment(e, custId) {
+  function submitUdharPayment(e, custId) {
     e.preventDefault();
     const c = state.customers.find((x) => x.id === custId);
     if (!c) return;
-    const amt = Math.min(Number(c.balance_due), Math.max(0, Number(document.getElementById('pay-amt').value) || 0));
+    const rawAmt = Number(document.getElementById('pay-amt').value) || 0;
+    const amt = Math.min(Number(c.balance_due), Math.max(0, rawAmt));
+    const payDate = document.getElementById('pay-date').value || getLocalDateStr();
     const mode = document.getElementById('pay-mode').value;
 
-    c.total_paid = Number((Number(c.total_paid || 0) + amt).toFixed(2));
-    c.balance_due = Number(Math.max(0, Number(c.balance_due || 0) - amt).toFixed(2));
-    c.payment_history = [...(c.payment_history || []), { date: new Date().toISOString(), amount: amt, mode }];
-
-    await DuttaSync.saveRecord('customers', c);
-
-    // If balance is now 0, mark pending invoices for this customer as Paid
-    if (c.balance_due === 0) {
-      for (const inv of state.invoices) {
-        if (inv.customer_id === c.id && inv.payment_status !== 'Paid') {
-          inv.payment_status = 'Paid';
-          inv.paid_amount = inv.net_payable;
-          await DuttaSync.saveRecord('invoices', inv);
-        }
-      }
+    if (amt <= 0) {
+      showToast('Enter a valid payment amount greater than 0.', 'error');
+      return;
+    }
+    const minInvDate = getCustomerMinInvoiceDate(c);
+    if (!minInvDate) {
+      showToast('Cannot record payment without an invoice.', 'error');
+      return;
+    }
+    if (payDate > getLocalDateStr()) {
+      showToast('Future payment date is not allowed.', 'error');
+      return;
+    }
+    if (payDate < minInvDate) {
+      showToast(`Paid date (${fmtDate(payDate)}) cannot be earlier than Invoice Date (${fmtDate(minInvDate)}).`, 'error');
+      return;
     }
 
+    document.getElementById('pay-confirm-text').textContent =
+      `Confirm recording ${fmtINR(amt)} via ${mode} on ${fmtDate(payDate)} for ${c.name}?`;
+    document.getElementById('pay-confirm-box').classList.remove('hidden');
+    document.getElementById('btn-pay-review').classList.add('hidden');
+  }
+
+  function cancelUdharConfirm() {
+    const box = document.getElementById('pay-confirm-box');
+    const btn = document.getElementById('btn-pay-review');
+    if (box) box.classList.add('hidden');
+    if (btn) btn.classList.remove('hidden');
+  }
+
+  let isRecordingPayment = false;
+
+  async function confirmUdharPayment(custId) {
+    if (isRecordingPayment) return;
+    const c = state.customers.find((x) => x.id === custId);
+    if (!c) return;
+    const amt = Math.min(Number(c.balance_due), Math.max(0, Number(document.getElementById('pay-amt').value) || 0));
+    const payDate = document.getElementById('pay-date').value || getLocalDateStr();
+    const mode = document.getElementById('pay-mode').value;
+    if (amt <= 0) return;
+    const minInvDate = getCustomerMinInvoiceDate(c);
+    if (!minInvDate) {
+      showToast('Cannot record payment without an invoice.', 'error');
+      return;
+    }
+    if (payDate > getLocalDateStr()) {
+      showToast('Future payment date is not allowed.', 'error');
+      return;
+    }
+    if (payDate < minInvDate) {
+      showToast(`Paid date (${fmtDate(payDate)}) cannot be earlier than Invoice Date (${fmtDate(minInvDate)}).`, 'error');
+      return;
+    }
+
+    // Prevent duplicate payment entry for the same customer within 60s
+    const nowMs = Date.now();
+    const recentPayDup = (c.payment_history || []).find((ph) => {
+      const ageMs = nowMs - new Date(ph.recorded_at || ph.date || 0).getTime();
+      return ageMs >= 0 && ageMs <= 60000 && Number(ph.amount) === amt && (ph.payment_date || '') === payDate && (ph.mode || '') === mode;
+    });
+    if (recentPayDup) {
+      showToast(`Duplicate payment blocked! Identical ${fmtINR(amt)} entry was just recorded for ${c.name}.`, 'error');
+      return;
+    }
+
+    isRecordingPayment = true;
+    try {
+      c.total_paid = Number((Number(c.total_paid || 0) + amt).toFixed(2));
+      c.balance_due = Number(Math.max(0, Number(c.balance_due || 0) - amt).toFixed(2));
+      c.payment_history = [
+        ...(c.payment_history || []),
+        { date: new Date(payDate + 'T12:00:00+05:30').toISOString(), recorded_at: new Date().toISOString(), payment_date: payDate, amount: amt, mode }
+      ];
+
+      await DuttaSync.saveRecord('customers', c);
+
+      // If balance is now 0, mark pending invoices for this customer as Paid
+      if (c.balance_due === 0) {
+        for (const inv of state.invoices) {
+          if (inv.customer_id === c.id && inv.payment_status !== 'Paid') {
+            inv.payment_status = 'Paid';
+            inv.paid_amount = inv.net_payable;
+            inv.paid_date = payDate;
+            await DuttaSync.saveRecord('invoices', inv);
+          }
+        }
+      }
+
+      await loadAllFromIDB();
+      closeModal();
+      renderAll();
+      showToast(`Confirmed ${fmtINR(amt)} payment on ${fmtDate(payDate)} from ${c.name}`, 'success');
+    } finally {
+      isRecordingPayment = false;
+    }
+  }
+
+  function openEditCustomerModal(custId) {
+    const c = state.customers.find((x) => x.id === custId);
+    if (!c) return;
+    openModal(`
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold text-slate-900">Edit Customer Details</h2>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+      <form onsubmit="App.submitEditCustomer(event, '${esc(c.id)}')" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Customer Name *</label>
+          <input id="edit-cust-name" type="text" required value="${esc(c.name)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">10-Digit Mobile *</label>
+            <input id="edit-cust-phone" type="tel" maxlength="10" required value="${esc(c.phone)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Vehicle No</label>
+            <input id="edit-cust-vehicle" type="text" value="${esc(c.vehicle_no || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Email ID (Optional)</label>
+            <input id="edit-cust-email" type="email" value="${esc(c.email || '')}" placeholder="name@example.com" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Buyer GSTIN (Optional)</label>
+            <input id="edit-cust-gstin" type="text" maxlength="15" value="${esc(c.gstin || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Address (Optional)</label>
+          <input id="edit-cust-address" type="text" value="${esc(c.address || '')}" placeholder="Village / Town, Pin" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">Save Changes</button>
+      </form>
+    `);
+  }
+
+  async function submitEditCustomer(e, custId) {
+    e.preventDefault();
+    return withFormLock(e.target, 'edit-cust-' + custId, async () => {
+      const c = state.customers.find((x) => x.id === custId);
+      if (!c) return;
+
+      const nameCheck = validateCustomerName(document.getElementById('edit-cust-name').value);
+      if (!nameCheck.valid) {
+        showToast(nameCheck.msg, 'error');
+        return;
+      }
+      const phoneCheck = validateIndianMobile(document.getElementById('edit-cust-phone').value);
+      if (!phoneCheck.valid) {
+        showToast(phoneCheck.msg, 'error');
+        return;
+      }
+      const emailCheck = validateEmail(document.getElementById('edit-cust-email')?.value || '');
+      if (!emailCheck.valid) {
+        showToast(emailCheck.msg, 'error');
+        return;
+      }
+      const gstinCheck = validateGSTIN(document.getElementById('edit-cust-gstin').value);
+      if (!gstinCheck.valid) {
+        showToast(gstinCheck.msg, 'error');
+        return;
+      }
+
+      const uniqCheck = validateUniqueParty({
+        type: 'Customer',
+        excludeId: custId,
+        name: nameCheck.value,
+        phone: phoneCheck.value,
+        email: emailCheck.value,
+        gstin: gstinCheck.value
+      });
+      if (!uniqCheck.valid) {
+        showToast(uniqCheck.msg, 'error');
+        return;
+      }
+
+      if (!c.party_id) {
+        c.party_id = getNextPartyId('CUST', state.customers.map((x) => x.party_id).filter(Boolean));
+      }
+      c.name = nameCheck.value;
+      c.phone = phoneCheck.value;
+      c.email = emailCheck.value;
+      c.address = (document.getElementById('edit-cust-address')?.value || '').trim();
+      c.vehicle_no = document.getElementById('edit-cust-vehicle').value.trim().toUpperCase();
+      c.gstin = gstinCheck.value;
+
+      await DuttaSync.saveRecord('customers', c);
+      await loadAllFromIDB();
+      closeModal();
+      renderAll();
+      showToast(`Updated ${c.name}!`, 'success');
+    });
+  }
+
+  function buildCustomerStatementHTML(custId) {
+    const c = state.customers.find((x) => x.id === custId);
+    if (!c) return '';
+    const custInvoices = state.invoices
+      .filter((inv) => inv.customer_id === c.id || (c.phone && inv.customer_phone === c.phone))
+      .sort((a, b) => new Date(b.date_iso) - new Date(a.date_iso));
+    const payments = [...(c.payment_history || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const nowStr = fmtDateTimeIST();
+
+    return `
+      <div style="font-family:Arial,Helvetica,sans-serif; color:#0f172a; border:1.5px solid #0f172a; padding:12px;">
+        <div style="display:flex; justify-content:space-between; border-bottom:1.5px solid #0f172a; padding-bottom:8px; margin-bottom:8px;">
+          <div>
+            <div style="font-size:15px; font-weight:800;">${esc(state.shop.shop_name)}</div>
+            <div style="font-size:11px;">${esc(state.shop.address)}</div>
+            <div style="font-size:11px;">Ph: ${esc(state.shop.phone)} | GSTIN: ${esc(state.shop.gstin)}</div>
+          </div>
+          <div style="text-align:right; font-size:11px;">
+            <div style="font-weight:800; font-size:13px;">UDHAR STATEMENT</div>
+            <div><b>Generated:</b> ${esc(nowStr)}</div>
+            <div><b>DB ID:</b> ${esc(c.id)}</div>
+          </div>
+        </div>
+
+        <div style="background:#f8fafc; padding:8px; border:1px solid #cbd5e1; margin-bottom:8px; font-size:11px; display:flex; justify-content:space-between;">
+          <div>
+            <div><b>Customer:</b> ${esc(c.name)}</div>
+            <div><b>Mobile:</b> ${esc(c.phone)} ${c.vehicle_no ? '| <b>Vehicle:</b> ' + esc(c.vehicle_no) : ''}</div>
+          </div>
+          <div style="text-align:right;">
+            <div><b>Total Billed:</b> ${fmtINR(c.total_billed)}</div>
+            <div><b>Total Paid:</b> <span style="color:#15803d;">${fmtINR(c.total_paid)}</span></div>
+            <div style="font-size:12px; font-weight:800; color:${c.balance_due > 0 ? '#b91c1c' : '#15803d'};">Balance Due: ${fmtINR(c.balance_due)}</div>
+          </div>
+        </div>
+
+        <div style="font-weight:700; font-size:11px; margin-bottom:4px;">Invoices (${custInvoices.length})</div>
+        <table style="width:100%; border-collapse:collapse; font-size:10px; margin-bottom:8px;">
+          <thead>
+            <tr style="background:#0f172a; color:#fff;">
+              <th style="padding:4px; text-align:left;">Order / Bill No</th>
+              <th style="padding:4px; text-align:left;">Date</th>
+              <th style="padding:4px; text-align:left;">Mode</th>
+              <th style="padding:4px; text-align:left;">Status</th>
+              <th style="padding:4px; text-align:right;">Amount ₹</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${custInvoices.length ? custInvoices.map((inv) => `
+              <tr style="border-bottom:1px solid #e2e8f0;">
+                <td style="padding:4px; font-weight:700;">${esc(inv.invoice_no)}</td>
+                <td style="padding:4px;">${fmtDate(inv.date_iso)}</td>
+                <td style="padding:4px;">${esc(inv.payment_mode)}</td>
+                <td style="padding:4px;">${esc(inv.payment_status)}</td>
+                <td style="padding:4px; text-align:right;">${Number(inv.net_payable || 0).toFixed(2)}</td>
+              </tr>
+            `).join('') : '<tr><td colspan="5" style="padding:6px; text-align:center; color:#64748b;">No invoices</td></tr>'}
+          </tbody>
+        </table>
+
+        <div style="font-weight:700; font-size:11px; margin-bottom:4px;">Payments Received (${payments.length})</div>
+        <table style="width:100%; border-collapse:collapse; font-size:10px;">
+          <thead>
+            <tr style="background:#e2e8f0; color:#0f172a;">
+              <th style="padding:4px; text-align:left;">#</th>
+              <th style="padding:4px; text-align:left;">Payment Date</th>
+              <th style="padding:4px; text-align:left;">Mode</th>
+              <th style="padding:4px; text-align:right;">Paid ₹</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${payments.length ? payments.map((p, i) => `
+              <tr style="border-bottom:1px solid #e2e8f0;">
+                <td style="padding:4px;">${i + 1}</td>
+                <td style="padding:4px;">${fmtDate(p.payment_date || p.date)}</td>
+                <td style="padding:4px;">${esc(p.mode || 'Cash')}</td>
+                <td style="padding:4px; text-align:right; color:#15803d; font-weight:700;">${Number(p.amount || 0).toFixed(2)}</td>
+              </tr>
+            `).join('') : '<tr><td colspan="4" style="padding:6px; text-align:center; color:#64748b;">No payments recorded yet</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function printCustomerLedger(custId) {
+    const html = buildCustomerStatementHTML(custId);
+    if (!html) return;
+    document.getElementById('print-area').innerHTML = html;
+    window.print();
+  }
+
+  function openCustomerPdfModal(custId) {
+    const c = state.customers.find((x) => x.id === custId);
+    if (!c) return;
+    const html = buildCustomerStatementHTML(custId);
+    document.getElementById('print-area').innerHTML = html;
+    openModal(`
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 class="text-base font-bold text-slate-900">PDF Statement — ${esc(c.name)}</h2>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="window.print()" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 text-xs font-bold">
+            Save as PDF / Print
+          </button>
+          <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+        </div>
+      </div>
+      <div class="overflow-x-auto max-h-[65vh]">${html}</div>
+    `);
+  }
+
+  function deleteKhataCustomer(custId) {
+    const c = state.customers.find((x) => x.id === custId);
+    if (!c) return;
+    openModal(`
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-bold text-rose-700">Delete Customer Record?</h2>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+      <p class="text-xs sm:text-sm text-slate-700 mb-4">
+        Are you sure you want to delete <b>${esc(c.name)}</b> (${esc(c.phone)}) from Customer Udhar Khata?
+        ${c.balance_due > 0 ? `<br/><span class="text-rose-600 font-bold">Pending balance: ${fmtINR(c.balance_due)}</span>` : ''}
+      </p>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" onclick="App.confirmDeleteKhataCustomer('${esc(c.id)}')" class="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs">
+          Yes, Delete
+        </button>
+        <button type="button" onclick="App.closeModal()" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs">
+          No, Cancel
+        </button>
+      </div>
+    `);
+  }
+
+  async function confirmDeleteKhataCustomer(custId) {
+    await DuttaSync.deleteRecord('customers', custId);
     await loadAllFromIDB();
     closeModal();
     renderAll();
-    showToast(`Recorded ${fmtINR(amt)} payment from ${c.name}`, 'success');
+    showToast('Customer record deleted.', 'info');
   }
 
   function sendUdharWhatsApp(custId) {
@@ -2041,63 +3674,825 @@
   // =========================================================================
   // SCREEN 5: INVOICES REGISTER + A5/A4 PRINT + GST CSV
   // =========================================================================
-  function renderInvoices() {
+  function getFilteredInvoices() {
     const q = (document.getElementById('invoice-search').value || '').trim().toLowerCase();
     const st = document.getElementById('invoice-status-filter').value;
+    const df = (document.getElementById('invoice-date-filter')?.value || '').trim();
 
     const list = state.invoices.filter((inv) => {
       if (st !== 'ALL' && inv.payment_status !== st) return false;
+      if (df) {
+        const invLocalDate = inv.date_iso ? getLocalDateStr(inv.date_iso) : '';
+        if (invLocalDate !== df) return false;
+      }
       if (!q) return true;
-      return `${inv.invoice_no} ${inv.customer_name} ${inv.customer_phone} ${inv.vehicle_no}`.toLowerCase().includes(q);
+      return `${inv.invoice_no} ${inv.id} ${inv.customer_name} ${inv.customer_phone} ${inv.vehicle_no}`.toLowerCase().includes(q);
     });
 
-    document.getElementById('invoices-list').innerHTML = list.length
-      ? list.map((inv) => `
-          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="flex items-center gap-2">
-                <span class="font-extrabold text-slate-900 text-sm">${esc(inv.invoice_no)}</span>
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${inv.payment_status === 'Paid' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">${esc(inv.payment_status)}</span>
-                <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${esc(inv.payment_mode)}</span>
-              </div>
-              <div class="text-xs text-slate-600 mt-1">${esc(inv.customer_name)} ${inv.customer_phone ? '• ' + esc(inv.customer_phone) : ''} ${inv.vehicle_no ? '• ' + esc(inv.vehicle_no) : ''}</div>
-              <div class="text-[11px] text-slate-400">${fmtDate(inv.date_iso)} • ${(inv.items || []).length} item(s)</div>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <div class="text-right mr-2">
-                <div class="text-sm font-extrabold text-slate-900">${fmtINR(inv.net_payable)}</div>
-              </div>
-              ${inv.payment_status !== 'Paid' ? `
-                <button onclick="App.markInvoicePaid('${esc(inv.id)}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">Mark Paid</button>
-              ` : ''}
-              <button onclick="App.openInvoiceModal('${esc(inv.id)}')" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">Open / Print</button>
-              <button onclick="App.shareInvoiceWhatsApp('${esc(inv.id)}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold">WhatsApp</button>
-              <button onclick="App.copyInvoiceText('${esc(inv.id)}')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Copy Text</button>
-            </div>
-          </div>
-        `).join('')
-      : '<div class="text-center py-8 text-slate-400 text-sm bg-white rounded-2xl border border-slate-200">No invoices found.</div>';
+    const dir = state.invoiceSortDir === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      switch (state.invoiceSortBy) {
+        case 'invoice_no':
+          return dir * String(a.invoice_no || '').localeCompare(String(b.invoice_no || ''));
+        case 'name':
+          return dir * String(a.customer_name || '').localeCompare(String(b.customer_name || ''));
+        case 'amount':
+          return dir * (Number(a.net_payable || 0) - Number(b.net_payable || 0));
+        case 'status':
+          return dir * String(a.payment_status || '').localeCompare(String(b.payment_status || ''));
+        case 'paid_date': {
+          const pa = a.payment_status === 'Paid' ? new Date(a.paid_date || a.date_iso || 0).getTime() : 0;
+          const pb = b.payment_status === 'Paid' ? new Date(b.paid_date || b.date_iso || 0).getTime() : 0;
+          return dir * (pa - pb);
+        }
+        case 'date':
+        default:
+          return dir * (new Date(a.date_iso || 0) - new Date(b.date_iso || 0));
+      }
+    });
+    return list;
   }
 
-  async function markInvoicePaid(invId) {
+  function toggleInvoiceSort(col) {
+    if (state.invoiceSortBy === col) {
+      state.invoiceSortDir = state.invoiceSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      state.invoiceSortBy = col;
+      state.invoiceSortDir = col === 'name' || col === 'invoice_no' ? 'asc' : 'desc';
+    }
+    state.invoicePage = 1;
+    renderInvoices();
+  }
+
+  function clearInvoiceDate() {
+    const el = document.getElementById('invoice-date-filter');
+    if (el) el.value = '';
+    state.invoicePage = 1;
+    renderInvoices();
+  }
+
+  function setInvoicePage(page) {
+    state.invoicePage = Math.max(1, Number(page) || 1);
+    renderInvoices();
+  }
+
+  function setInvoicePageSize(size) {
+    state.invoicePageSize = Math.max(1, Number(size) || 10);
+    state.invoicePage = 1;
+    renderInvoices();
+  }
+
+  function renderInvoices() {
+    const list = getFilteredInvoices();
+    const pagBox = document.getElementById('invoice-pagination');
+
+    if (list.length === 0) {
+      document.getElementById('invoices-list').innerHTML =
+        '<div class="text-center py-8 text-slate-400 text-sm">No invoices found.</div>';
+      if (pagBox) pagBox.innerHTML = '';
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(list.length / state.invoicePageSize));
+    if (state.invoicePage > totalPages) state.invoicePage = totalPages;
+    const startIdx = (state.invoicePage - 1) * state.invoicePageSize;
+    const pageItems = list.slice(startIdx, startIdx + state.invoicePageSize);
+
+    let totTaxable = 0, totGst = 0, totNet = 0;
+    list.forEach((inv) => {
+      totTaxable += Number(inv.taxable_total || 0);
+      totGst += Number(inv.cgst_total || 0) + Number(inv.sgst_total || 0) + Number(inv.igst_total || 0);
+      totNet += Number(inv.net_payable || 0);
+    });
+
+    const rowsHtml = pageItems.map((inv, idx) => {
+      const slNo = startIdx + idx + 1;
+      const isPaid = inv.payment_status === 'Paid';
+      const gstTotal = Number(inv.cgst_total || 0) + Number(inv.sgst_total || 0) + Number(inv.igst_total || 0);
+      const paidOnDisplay = isPaid ? fmtDate(inv.paid_date || inv.date_iso) : '-';
+      return `
+        <tr class="${!isPaid ? 'bg-rose-50/40' : 'bg-white'}">
+          <td class="font-semibold text-slate-500">${slNo}</td>
+          <td>
+            <span class="font-semibold text-slate-900">${esc(inv.invoice_no)}</span>
+            <span class="text-[10px] text-slate-400 ml-1">${(inv.items || []).length} item(s)</span>
+            <span class="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold ${getPaymentModeBadgeClass(inv.payment_mode)}">${esc(inv.payment_mode)}</span>
+          </td>
+          <td class="text-slate-600">${fmtDate(inv.date_iso)}</td>
+          <td>
+            <span class="font-semibold text-slate-900">${esc(inv.customer_name)}</span>
+            ${inv.customer_phone ? `<a href="tel:${esc(inv.customer_phone)}" title="Call ${esc(inv.customer_phone)}" class="inline-flex items-center gap-1 ml-1.5 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold"><i data-lucide="phone" class="w-3 h-3"></i>${esc(inv.customer_phone)}</a>` : '<span class="text-[11px] text-slate-400 ml-1">-</span>'}
+          </td>
+          <td class="text-right font-semibold text-slate-900">${fmtINR(inv.net_payable)} <span class="text-[10px] text-slate-400 font-normal">(GST ${fmtINR(gstTotal)})</span></td>
+          <td class="text-center">
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${isPaid ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
+              ${esc(inv.payment_status)}
+            </span>
+          </td>
+          <td class="text-slate-600">${paidOnDisplay}</td>
+          <td class="text-right">
+            <div class="inline-flex items-center justify-end gap-1">
+              ${!isPaid ? `
+                <button onclick="App.markInvoicePaid('${esc(inv.id)}')" title="Mark Paid" aria-label="Mark Paid" class="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white">
+                  <i data-lucide="check-circle" class="w-3.5 h-3.5"></i>
+                </button>
+              ` : ''}
+              <button onclick="App.openEditInvoiceModal('${esc(inv.id)}')" title="Edit Invoice / SKU / Qty" aria-label="Edit Invoice" class="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200">
+                <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+              </button>
+              <button onclick="App.openInvoiceModal('${esc(inv.id)}')" title="Open / Print / PDF" aria-label="Open Print PDF" class="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white">
+                <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+              </button>
+              <button onclick="App.shareInvoiceWhatsApp('${esc(inv.id)}')" title="Share on WhatsApp" aria-label="WhatsApp" class="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200">
+                <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+              </button>
+              <button onclick="App.copyInvoiceText('${esc(inv.id)}')" title="Copy Bill Text" aria-label="Copy Text" class="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300">
+                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    document.getElementById('invoices-list').innerHTML = `
+      <table class="dt-table text-left">
+        <thead>
+          <tr>
+            <th>Sl No</th>
+            <th class="sortable" onclick="App.toggleInvoiceSort('invoice_no')">Invoice / Order No ${sortArrow(state.invoiceSortBy, 'invoice_no', state.invoiceSortDir)}</th>
+            <th class="sortable" onclick="App.toggleInvoiceSort('date')">Invoice Date ${sortArrow(state.invoiceSortBy, 'date', state.invoiceSortDir)}</th>
+            <th class="sortable" onclick="App.toggleInvoiceSort('name')">Customer ${sortArrow(state.invoiceSortBy, 'name', state.invoiceSortDir)}</th>
+            <th class="sortable text-right" onclick="App.toggleInvoiceSort('amount')">Billed Amount ${sortArrow(state.invoiceSortBy, 'amount', state.invoiceSortDir)}</th>
+            <th class="sortable text-center" onclick="App.toggleInvoiceSort('status')">Status ${sortArrow(state.invoiceSortBy, 'status', state.invoiceSortDir)}</th>
+            <th class="sortable" onclick="App.toggleInvoiceSort('paid_date')">Paid On ${sortArrow(state.invoiceSortBy, 'paid_date', state.invoiceSortDir)}</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+        <tfoot class="bg-slate-50 font-bold text-xs text-slate-800 border-t border-slate-300">
+          <tr>
+            <td colspan="4" class="text-right">TOTAL (${list.length} Bills • Taxable: ${fmtINR(totTaxable)} • GST: ${fmtINR(totGst)})</td>
+            <td class="text-right">${fmtINR(totNet)}</td>
+            <td colspan="3"></td>
+          </tr>
+        </tfoot>
+      </table>
+    `;
+
+    if (pagBox) {
+      const endIdx = Math.min(list.length, startIdx + state.invoicePageSize);
+      pagBox.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span>Showing <b>${startIdx + 1}–${endIdx}</b> of <b>${list.length}</b></span>
+          <select onchange="App.setInvoicePageSize(this.value)" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+            <option value="25" ${state.invoicePageSize === 25 ? 'selected' : ''}>25 / page</option>
+            <option value="50" ${state.invoicePageSize === 50 ? 'selected' : ''}>50 / page</option>
+            <option value="100" ${state.invoicePageSize === 100 ? 'selected' : ''}>100 / page</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" onclick="App.setInvoicePage(${state.invoicePage - 1})" ${state.invoicePage <= 1 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+            ← Prev
+          </button>
+          <span class="px-2 font-semibold">Page ${state.invoicePage} / ${totalPages}</span>
+          <button type="button" onclick="App.setInvoicePage(${state.invoicePage + 1})" ${state.invoicePage >= totalPages ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+            Next →
+          </button>
+        </div>
+      `;
+    }
+    if (window.lucide) lucide.createIcons();
+  }
+
+  function deleteInvoicePrompt(invId) {
+    const inv = state.invoices.find((i) => i.id === invId);
+    if (!inv) return;
+    openModal(`
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-bold text-rose-700">Delete Invoice?</h2>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+      <p class="text-xs sm:text-sm text-slate-700 mb-4">
+        Are you sure you want to delete invoice <b>${esc(inv.invoice_no)}</b> for <b>${esc(inv.customer_name)}</b> (${fmtINR(inv.net_payable)})?
+      </p>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" onclick="App.confirmDeleteInvoice('${esc(inv.id)}')" class="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs">
+          Yes, Delete
+        </button>
+        <button type="button" onclick="App.closeModal()" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs">
+          No, Cancel
+        </button>
+      </div>
+    `);
+  }
+
+  async function confirmDeleteInvoice(invId) {
+    await DuttaSync.deleteRecord('invoices', invId);
+    await loadAllFromIDB();
+    closeModal();
+    renderAll();
+    showToast('Invoice deleted.', 'info');
+  }
+
+  function buildInvoicesRegisterHTML(forExcel = false) {
+    const list = getFilteredInvoices();
+    const nowStr = fmtDateTimeIST();
+    let totNet = 0;
+    list.forEach((inv) => { totNet += Number(inv.net_payable || 0); });
+
+    return `
+      <div style="font-family:Arial,Helvetica,sans-serif; color:#0f172a;">
+        <div style="display:flex; justify-content:space-between; border-bottom:2px solid #0f172a; padding-bottom:8px; margin-bottom:10px;">
+          <div>
+            <div style="font-size:16px; font-weight:800;">${esc(state.shop.shop_name)} — INVOICES REGISTER</div>
+            <div style="font-size:11px; color:#475569;">GSTIN: ${esc(state.shop.gstin)} | Ph: ${esc(state.shop.phone)}</div>
+          </div>
+          <div style="text-align:right; font-size:11px;">
+            <div><b>Generated:</b> ${esc(nowStr)}</div>
+            <div><b>Total Bills:</b> ${list.length} | <b>Total:</b> ${fmtINR(totNet)}</div>
+          </div>
+        </div>
+        <table border="${forExcel ? '1' : '0'}" style="width:100%; border-collapse:collapse; font-size:11px;">
+          <thead>
+            <tr style="background:#f8fafc; color:#334155; border-bottom:1.5px solid #94a3b8;">
+              <th style="padding:6px; text-align:left;">Sl No</th>
+              <th style="padding:6px; text-align:left;">Invoice / Order No</th>
+              <th style="padding:6px; text-align:left;">Invoice Date</th>
+              <th style="padding:6px; text-align:left;">Customer</th>
+              <th style="padding:6px; text-align:left;">Payment Mode</th>
+              <th style="padding:6px; text-align:right;">Billed Amount ₹</th>
+              <th style="padding:6px; text-align:right;">GST ₹</th>
+              <th style="padding:6px; text-align:center;">Status</th>
+              <th style="padding:6px; text-align:left;">Paid On</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.map((inv, i) => {
+              const isPaid = inv.payment_status === 'Paid';
+              const gstTotal = Number(inv.cgst_total || 0) + Number(inv.sgst_total || 0) + Number(inv.igst_total || 0);
+              const paidOnDisplay = isPaid ? fmtDate(inv.paid_date || inv.date_iso) : '-';
+              return `
+                <tr style="background:${isPaid ? '#f0fdf4' : '#fef2f2'}; border-bottom:1px solid #cbd5e1;">
+                  <td style="padding:5px;">${i + 1}</td>
+                  <td style="padding:5px; font-weight:700;">${esc(inv.invoice_no)}</td>
+                  <td style="padding:5px;">${fmtDate(inv.date_iso)}</td>
+                  <td style="padding:5px;">${esc(inv.customer_name)} ${inv.customer_phone ? '(' + esc(inv.customer_phone) + ')' : ''}</td>
+                  <td style="padding:5px;">${esc(inv.payment_mode)}</td>
+                  <td style="padding:5px; text-align:right; font-weight:700;">${Number(inv.net_payable || 0).toFixed(2)}</td>
+                  <td style="padding:5px; text-align:right;">${gstTotal.toFixed(2)}</td>
+                  <td style="padding:5px; text-align:center; font-weight:700;">${esc(inv.payment_status)}</td>
+                  <td style="padding:5px;">${paidOnDisplay}</td>
+                </tr>
+              `;
+            }).join('')}
+            <tr style="background:#e2e8f0; font-weight:800; border-top:2px solid #0f172a;">
+              <td colspan="5" style="padding:6px; text-align:right;">TOTAL (${list.length} Bills)</td>
+              <td style="padding:6px; text-align:right;">${totNet.toFixed(2)}</td>
+              <td colspan="3" style="padding:6px;"></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function exportInvoicesExcel() {
+    const list = getFilteredInvoices();
+    if (list.length === 0) {
+      showToast('No invoices to export.', 'warning');
+      return;
+    }
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="UTF-8" /></head>
+      <body>${buildInvoicesRegisterHTML(true)}</body>
+      </html>
+    `;
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile('\uFEFF' + html, `Dutta_Enterprise_Invoices_${stamp}.xls`, 'application/vnd.ms-excel;charset=utf-8');
+    showToast('Invoices Register Excel (.xls) downloaded!', 'success');
+  }
+
+  function printInvoicesPDF() {
+    const list = getFilteredInvoices();
+    if (list.length === 0) {
+      showToast('No invoices to print.', 'warning');
+      return;
+    }
+    document.getElementById('print-area').innerHTML = buildInvoicesRegisterHTML(false);
+    window.print();
+  }
+
+  function markInvoicePaid(invId) {
     const inv = state.invoices.find((i) => i.id === invId);
     if (!inv) return;
     const unpaid = Math.max(0, Number(inv.net_payable) - Number(inv.paid_amount || 0));
-    inv.payment_status = 'Paid';
-    inv.paid_amount = inv.net_payable;
-    await DuttaSync.saveRecord('invoices', inv);
+    const today = getLocalDateStr();
+    const invDate = inv.date_iso ? getLocalDateStr(inv.date_iso) : '';
+    const defaultPayDate = invDate && today < invDate ? invDate : today;
+    openModal(`
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold text-slate-900">Mark Invoice Paid</h2>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+      <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 mb-3 text-xs">
+        <div class="font-bold text-slate-900">${esc(inv.invoice_no)} — ${esc(inv.customer_name)}</div>
+        <div class="text-rose-700 font-bold mt-0.5">Pending Amount: ${fmtINR(unpaid)}</div>
+        ${invDate ? `<div class="text-[11px] text-slate-600 mt-0.5">Invoice Date: <b>${fmtDate(invDate)}</b></div>` : ''}
+      </div>
+      <form onsubmit="App.submitMarkInvoicePaid(event, '${esc(inv.id)}')" class="space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Date *</label>
+            <input id="inv-pay-date" type="date" required value="${defaultPayDate}" ${invDate ? `min="${invDate}"` : ''} max="${today}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Mode</label>
+            <select id="inv-pay-mode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Card">Card</option>
+            </select>
+          </div>
+        </div>
+        <button id="btn-inv-pay-review" type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">Mark Paid</button>
+        <div id="inv-pay-confirm-box" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5">
+          <div id="inv-pay-confirm-text" class="text-xs font-bold text-amber-950"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="App.confirmMarkInvoicePaid('${esc(inv.id)}')" class="py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">
+              Yes, Confirm Paid
+            </button>
+            <button type="button" onclick="App.cancelMarkInvoiceConfirm()" class="py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold text-xs">
+              No, Edit
+            </button>
+          </div>
+        </div>
+      </form>
+    `);
+  }
 
-    if (inv.customer_id && unpaid > 0) {
+  function submitMarkInvoicePaid(e, invId) {
+    e.preventDefault();
+    const inv = state.invoices.find((i) => i.id === invId);
+    if (!inv) return;
+    const unpaid = Math.max(0, Number(inv.net_payable) - Number(inv.paid_amount || 0));
+    const payDate = document.getElementById('inv-pay-date').value || getLocalDateStr();
+    const mode = document.getElementById('inv-pay-mode').value;
+    const invDate = inv.date_iso ? getLocalDateStr(inv.date_iso) : '';
+    if (payDate > getLocalDateStr()) {
+      showToast('Future payment date is not allowed.', 'error');
+      return;
+    }
+    if (invDate && payDate < invDate) {
+      showToast(`Paid date (${fmtDate(payDate)}) cannot be earlier than Invoice Date (${fmtDate(invDate)}).`, 'error');
+      return;
+    }
+
+    document.getElementById('inv-pay-confirm-text').textContent =
+      `Confirm marking ${inv.invoice_no} (${fmtINR(unpaid)}) as Paid via ${mode} on ${fmtDate(payDate)}?`;
+    document.getElementById('inv-pay-confirm-box').classList.remove('hidden');
+    document.getElementById('btn-inv-pay-review').classList.add('hidden');
+  }
+
+  function cancelMarkInvoiceConfirm() {
+    const box = document.getElementById('inv-pay-confirm-box');
+    const btn = document.getElementById('btn-inv-pay-review');
+    if (box) box.classList.add('hidden');
+    if (btn) btn.classList.remove('hidden');
+  }
+
+  async function confirmMarkInvoicePaid(invId) {
+    return withActionLock('mark-inv-paid-' + invId, async () => {
+      const inv = state.invoices.find((i) => i.id === invId);
+      if (!inv || inv.payment_status === 'Paid') return;
+      const unpaid = Math.max(0, Number(inv.net_payable) - Number(inv.paid_amount || 0));
+      const payDate = document.getElementById('inv-pay-date').value || getLocalDateStr();
+      const mode = document.getElementById('inv-pay-mode').value;
+      const invDate = inv.date_iso ? getLocalDateStr(inv.date_iso) : '';
+      if (payDate > getLocalDateStr()) {
+      showToast('Future payment date is not allowed.', 'error');
+      return;
+    }
+    if (invDate && payDate < invDate) {
+        showToast(`Paid date (${fmtDate(payDate)}) cannot be earlier than Invoice Date (${fmtDate(invDate)}).`, 'error');
+        return;
+      }
+
+      inv.payment_status = 'Paid';
+      inv.paid_amount = inv.net_payable;
+      inv.payment_mode = mode;
+      inv.paid_date = payDate;
+      await DuttaSync.saveRecord('invoices', inv);
+
+      if (inv.customer_id && unpaid > 0) {
+        const cust = state.customers.find((c) => c.id === inv.customer_id);
+        if (cust) {
+          cust.total_paid = Number((Number(cust.total_paid || 0) + unpaid).toFixed(2));
+          cust.balance_due = Number(Math.max(0, Number(cust.balance_due || 0) - unpaid).toFixed(2));
+          cust.payment_history = [
+            ...(cust.payment_history || []),
+            { date: new Date(payDate + 'T12:00:00').toISOString(), recorded_at: new Date().toISOString(), payment_date: payDate, amount: unpaid, mode, invoice_no: inv.invoice_no }
+          ];
+          await DuttaSync.saveRecord('customers', cust);
+        }
+      }
+      await loadAllFromIDB();
+      closeModal();
+      renderAll();
+      showToast(`${inv.invoice_no} marked as Paid on ${fmtDate(payDate)}!`, 'success');
+    });
+  }
+
+  let editInvState = null;
+
+  function openEditInvoiceModal(invId) {
+    const inv = state.invoices.find((i) => i.id === invId);
+    if (!inv) return;
+
+    editInvState = {
+      invId: inv.id,
+      items: (inv.items || []).map((it) => ({ ...it }))
+    };
+
+    const invDate = inv.date_iso ? getLocalDateStr(inv.date_iso) : getLocalDateStr();
+
+    openModal(`
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900">Edit Invoice ${esc(inv.invoice_no)}</h2>
+          <p class="text-[11px] text-slate-500">Update SKU, quantity, rate, customer, or payment details</p>
+        </div>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+      <form onsubmit="App.submitEditInvoice(event, '${esc(inv.id)}')" class="space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Invoice Date *</label>
+            <input id="einv-date" type="date" required value="${invDate}" max="${getLocalDateStr()}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Mode</label>
+            <select id="einv-pay-mode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold">
+              <option value="Cash" ${inv.payment_mode === 'Cash' ? 'selected' : ''}>Cash</option>
+              <option value="UPI" ${inv.payment_mode === 'UPI' ? 'selected' : ''}>UPI</option>
+              <option value="Card" ${inv.payment_mode === 'Card' ? 'selected' : ''}>Card</option>
+              <option value="Credit / Udhar" ${inv.payment_mode === 'Credit / Udhar' ? 'selected' : ''}>Credit / Udhar</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span class="font-bold text-slate-800">Customer:</span> ${esc(inv.customer_name || 'Walk-in Customer')}
+            ${inv.customer_phone ? `<span class="text-slate-500 ml-1">(${esc(inv.customer_phone)})</span>` : ''}
+            ${inv.vehicle_no ? `<span class="text-slate-500 ml-1">• ${esc(inv.vehicle_no)}</span>` : ''}
+            ${inv.buyer_gstin ? `<span class="text-slate-500 ml-1">• GSTIN: ${esc(inv.buyer_gstin)}</span>` : ''}
+          </div>
+          <span class="text-[10px] font-semibold text-slate-400">Customer locked</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Pricing Mode</label>
+            <select id="einv-pricing" onchange="App.recalcEditInvoiceSummary()" class="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs">
+              <option value="inclusive" ${inv.pricing_mode !== 'exclusive' ? 'selected' : ''}>MRP Inclusive</option>
+              <option value="exclusive" ${inv.pricing_mode === 'exclusive' ? 'selected' : ''}>Base + GST</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Tax Split</label>
+            <select id="einv-tax-type" onchange="App.recalcEditInvoiceSummary()" class="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs">
+              <option value="CGST_SGST" ${inv.tax_type !== 'IGST' ? 'selected' : ''}>CGST + SGST</option>
+              <option value="IGST" ${inv.tax_type === 'IGST' ? 'selected' : ''}>IGST</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-800">Invoice Items (SKU &amp; Qty)</span>
+            <button type="button" onclick="App.addEditInvItem()" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold">
+              + Add Item
+            </button>
+          </div>
+          <div id="einv-items-list" class="space-y-2 max-h-56 overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-purple-50 border border-purple-200">
+          <div>
+            <label class="block text-[10px] font-bold text-purple-800 mb-0.5">Old Battery Exchange Qty</label>
+            <input id="einv-ex-qty" type="number" step="1" min="0" value="${inv.old_battery_exchange_count || 0}" oninput="App.recalcEditInvoiceSummary()" class="w-full px-2.5 py-1.5 rounded-lg border border-purple-300 text-xs bg-white" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-purple-800 mb-0.5">Exchange Deduction (₹)</label>
+            <input id="einv-ex-amt" type="number" step="0.01" min="0" value="${inv.old_battery_deduction || 0}" oninput="App.recalcEditInvoiceSummary()" class="w-full px-2.5 py-1.5 rounded-lg border border-purple-300 text-xs bg-white" />
+          </div>
+        </div>
+
+        <div id="einv-summary-box" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex flex-wrap items-center justify-between gap-2"></div>
+
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+          Save Updated Invoice &amp; Sync Stock
+        </button>
+      </form>
+    `);
+
+    renderEditInvoiceItems();
+    recalcEditInvoiceSummary();
+  }
+
+  function renderEditInvoiceItems() {
+    const box = document.getElementById('einv-items-list');
+    if (!box || !editInvState) return;
+    const prodOptions = state.products.map((p) => ({
+      id: p.id,
+      label: `${p.brand} ${p.model_name} (${p.size_spec || '-'}) — ₹${p.mrp} [Stk:${p.stock}]`
+    }));
+
+    box.innerHTML = editInvState.items.map((it, idx) => `
+      <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+        <div class="flex items-center gap-2">
+          <select onchange="App.onEditInvSkuChange(${idx}, this.value)" class="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+            ${prodOptions.map((po) => `<option value="${esc(po.id)}" ${po.id === it.product_id ? 'selected' : ''}>${esc(po.label)}</option>`).join('')}
+          </select>
+          ${editInvState.items.length > 1 ? `
+            <button type="button" onclick="App.removeEditInvItem(${idx})" class="text-rose-600 hover:text-rose-800 text-xs font-bold px-1.5">&times;</button>
+          ` : ''}
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block text-[10px] text-slate-500 font-semibold">Qty *</label>
+            <input type="number" step="1" min="1" value="${it.qty}" onchange="App.updateEditInvItem(${idx}, 'qty', this.value)" class="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-500 font-semibold">Rate (₹)</label>
+            <input type="number" step="0.01" min="0" value="${it.rate}" onchange="App.updateEditInvItem(${idx}, 'rate', this.value)" class="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-500 font-semibold">GST %</label>
+            <input type="number" min="0" max="28" value="${it.gst_rate}" onchange="App.updateEditInvItem(${idx}, 'gst_rate', this.value)" class="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs" />
+          </div>
+        </div>
+        ${it.is_battery ? `
+          <div class="grid grid-cols-2 gap-2">
+            <input type="text" placeholder="Battery Serial No *" value="${esc(it.serial_no || '')}" oninput="App.updateEditInvItem(${idx}, 'serial_no', this.value)" class="px-2 py-1 rounded-lg border border-blue-200 bg-white text-xs uppercase" />
+            <input type="number" step="1" min="0" placeholder="Warranty (m)" value="${it.warranty_months || 48}" onchange="App.updateEditInvItem(${idx}, 'warranty_months', this.value)" class="px-2 py-1 rounded-lg border border-blue-200 bg-white text-xs" />
+          </div>
+        ` : ''}
+      </div>
+    `).join('');
+  }
+
+  function onEditInvSkuChange(idx, productId) {
+    if (!editInvState || !editInvState.items[idx]) return;
+    const prod = state.products.find((p) => p.id === productId);
+    if (!prod) return;
+    const isBattery = prod.category === 'Two-Wheeler Battery';
+    editInvState.items[idx] = {
+      ...editInvState.items[idx],
+      product_id: prod.id,
+      category: prod.category,
+      name: `${prod.brand} ${prod.model_name}`,
+      size_spec: prod.size_spec,
+      hsn: prod.hsn,
+      gst_rate: Number(prod.gst_rate),
+      rate: Number(prod.mrp),
+      is_battery: isBattery,
+      warranty_months: isBattery ? (prod.warranty_months || 48) : 0
+    };
+    renderEditInvoiceItems();
+    recalcEditInvoiceSummary();
+  }
+
+  function updateEditInvItem(idx, field, val) {
+    if (!editInvState || !editInvState.items[idx]) return;
+    const it = editInvState.items[idx];
+    if (field === 'qty') {
+      it.qty = Math.max(1, parseInt(val, 10) || 1);
+    } else if (field === 'rate') {
+      it.rate = Math.max(0, Number(val) || 0);
+    } else if (field === 'gst_rate') {
+      it.gst_rate = Math.max(0, Number(val) || 0);
+    } else if (field === 'serial_no') {
+      it.serial_no = String(val || '').trim().toUpperCase();
+    } else if (field === 'warranty_months') {
+      it.warranty_months = Math.max(0, parseInt(val, 10) || 0);
+    }
+    recalcEditInvoiceSummary();
+  }
+
+  function addEditInvItem() {
+    if (!editInvState || state.products.length === 0) return;
+    const prod = state.products[0];
+    const isBattery = prod.category === 'Two-Wheeler Battery';
+    editInvState.items.push({
+      product_id: prod.id,
+      category: prod.category,
+      name: `${prod.brand} ${prod.model_name}`,
+      size_spec: prod.size_spec,
+      hsn: prod.hsn,
+      gst_rate: Number(prod.gst_rate),
+      rate: Number(prod.mrp),
+      qty: 1,
+      is_battery: isBattery,
+      serial_no: '',
+      warranty_months: isBattery ? (prod.warranty_months || 48) : 0
+    });
+    renderEditInvoiceItems();
+    recalcEditInvoiceSummary();
+  }
+
+  function removeEditInvItem(idx) {
+    if (!editInvState || editInvState.items.length <= 1) return;
+    editInvState.items.splice(idx, 1);
+    renderEditInvoiceItems();
+    recalcEditInvoiceSummary();
+  }
+
+  function computeEditInvoiceTotals() {
+    const pricingMode = document.getElementById('einv-pricing').value;
+    const taxType = document.getElementById('einv-tax-type').value;
+    const exQty = Math.max(0, parseInt(document.getElementById('einv-ex-qty').value, 10) || 0);
+    const exAmt = Math.max(0, Number(document.getElementById('einv-ex-amt').value) || 0);
+
+    let taxableTotal = 0, cgstTotal = 0, sgstTotal = 0, igstTotal = 0;
+    const computedItems = editInvState.items.map((item) => {
+      const rate = Number(item.rate);
+      const qty = Number(item.qty);
+      const gstPct = Number(item.gst_rate);
+      let lineTaxable = 0, lineTax = 0, lineTotal = 0;
+
+      if (pricingMode === 'inclusive') {
+        lineTotal = rate * qty;
+        lineTaxable = lineTotal / (1 + gstPct / 100);
+        lineTax = lineTotal - lineTaxable;
+      } else {
+        lineTaxable = rate * qty;
+        lineTax = lineTaxable * (gstPct / 100);
+        lineTotal = lineTaxable + lineTax;
+      }
+
+      let cgst = 0, sgst = 0, igst = 0;
+      if (taxType === 'IGST') {
+        igst = lineTax;
+      } else {
+        cgst = lineTax / 2;
+        sgst = lineTax / 2;
+      }
+      taxableTotal += lineTaxable;
+      cgstTotal += cgst;
+      sgstTotal += sgst;
+      igstTotal += igst;
+
+      return {
+        ...item,
+        taxable_value: Number(lineTaxable.toFixed(2)),
+        cgst: Number(cgst.toFixed(2)),
+        sgst: Number(sgst.toFixed(2)),
+        igst: Number(igst.toFixed(2)),
+        line_total: Number(lineTotal.toFixed(2))
+      };
+    });
+
+    const grandTotal = taxableTotal + cgstTotal + sgstTotal + igstTotal;
+    const netPayable = Math.max(0, grandTotal - exAmt);
+    return {
+      pricingMode,
+      taxType,
+      exQty,
+      exAmt,
+      computedItems,
+      taxableTotal: Number(taxableTotal.toFixed(2)),
+      cgstTotal: Number(cgstTotal.toFixed(2)),
+      sgstTotal: Number(sgstTotal.toFixed(2)),
+      igstTotal: Number(igstTotal.toFixed(2)),
+      grandTotal: Number(grandTotal.toFixed(2)),
+      netPayable: Number(netPayable.toFixed(2))
+    };
+  }
+
+  function recalcEditInvoiceSummary() {
+    const box = document.getElementById('einv-summary-box');
+    if (!box || !editInvState) return;
+    const t = computeEditInvoiceTotals();
+    const gst = t.cgstTotal + t.sgstTotal + t.igstTotal;
+    box.innerHTML = `
+      <div>Taxable: <b>${fmtINR(t.taxableTotal)}</b> • GST: <b>${fmtINR(gst)}</b></div>
+      <div class="text-sm font-extrabold text-emerald-700">Net Payable: ${fmtINR(t.netPayable)}</div>
+    `;
+  }
+
+  async function submitEditInvoice(e, invId) {
+    e.preventDefault();
+    return withFormLock(e.target, 'edit-inv-' + invId, async () => {
+      const inv = state.invoices.find((i) => i.id === invId);
+      if (!inv || !editInvState) return;
+
+    const payMode = document.getElementById('einv-pay-mode').value;
+    const isUdhar = payMode === 'Credit / Udhar';
+
+    const exQtyCheck = validateIntegerStock(document.getElementById('einv-ex-qty').value, 'Old Battery Qty', 0);
+    if (!exQtyCheck.valid) {
+      showToast(exQtyCheck.msg, 'error');
+      return;
+    }
+
+    for (const it of editInvState.items) {
+      const qc = validateIntegerStock(it.qty, `${it.name} Qty`, 1);
+      if (!qc.valid) {
+        showToast(qc.msg, 'error');
+        return;
+      }
+      if (it.is_battery && !it.serial_no) {
+        showToast(`Enter Battery Serial Number for ${it.name}`, 'error');
+        return;
+      }
+    }
+
+    const totals = computeEditInvoiceTotals();
+    const invDateStr = document.getElementById('einv-date').value || getLocalDateStr();
+    if (invDateStr > getLocalDateStr()) {
+      showToast('Future invoice date is not allowed.', 'error');
+      return;
+    }
+
+    // 1. Restore previous stock quantities & scrap battery stock
+    for (const oldIt of (inv.items || [])) {
+      const prod = state.products.find((p) => p.id === oldIt.product_id);
+      if (prod) {
+        prod.stock = Number(prod.stock || 0) + Number(oldIt.qty || 0);
+        await DuttaSync.saveRecord('products', prod);
+      }
+    }
+    if (inv.old_battery_exchange_count > 0) {
+      state.shop.scrap_battery_stock = Math.max(0, Number(state.shop.scrap_battery_stock || 0) - Number(inv.old_battery_exchange_count));
+    }
+
+    // 2. Reverse previous customer totals if linked
+    if (inv.customer_id) {
+      const oldCust = state.customers.find((c) => c.id === inv.customer_id);
+      if (oldCust) {
+        const oldNet = Number(inv.net_payable || 0);
+        const oldPaid = Number(inv.paid_amount || 0);
+        const oldUnpaid = Math.max(0, oldNet - oldPaid);
+        oldCust.total_billed = Math.max(0, Number((Number(oldCust.total_billed || 0) - oldNet).toFixed(2)));
+        oldCust.total_paid = Math.max(0, Number((Number(oldCust.total_paid || 0) - oldPaid).toFixed(2)));
+        oldCust.balance_due = Math.max(0, Number((Number(oldCust.balance_due || 0) - oldUnpaid).toFixed(2)));
+        await DuttaSync.saveRecord('customers', oldCust);
+      }
+    }
+
+    // 3. Deduct new stock quantities & add new scrap battery count
+    for (const newIt of totals.computedItems) {
+      const prod = state.products.find((p) => p.id === newIt.product_id);
+      if (prod) {
+        prod.stock = Math.max(0, Number(prod.stock || 0) - Number(newIt.qty || 0));
+        await DuttaSync.saveRecord('products', prod);
+      }
+    }
+    state.shop.scrap_battery_stock = Number(state.shop.scrap_battery_stock || 0) + totals.exQty;
+    await DuttaSync.saveRecord('shop_settings', state.shop);
+
+    // 4. Update existing linked customer totals (customer details stay locked)
+    const newPaidAmount = isUdhar ? 0 : totals.netPayable;
+    if (inv.customer_id) {
       const cust = state.customers.find((c) => c.id === inv.customer_id);
       if (cust) {
-        cust.total_paid = Number((Number(cust.total_paid || 0) + unpaid).toFixed(2));
-        cust.balance_due = Number(Math.max(0, Number(cust.balance_due || 0) - unpaid).toFixed(2));
+        cust.total_billed = Number((Number(cust.total_billed || 0) + totals.netPayable).toFixed(2));
+        if (isUdhar) {
+          cust.balance_due = Number((Number(cust.balance_due || 0) + totals.netPayable).toFixed(2));
+        } else {
+          cust.total_paid = Number((Number(cust.total_paid || 0) + totals.netPayable).toFixed(2));
+        }
         await DuttaSync.saveRecord('customers', cust);
       }
     }
+
+    // 5. Save updated invoice (customer fields unchanged)
+    inv.date_iso = new Date(invDateStr + 'T12:00:00+05:30').toISOString();
+    inv.pricing_mode = totals.pricingMode;
+    inv.tax_type = totals.taxType;
+    inv.payment_mode = payMode;
+    inv.payment_status = isUdhar ? 'Pending' : 'Paid';
+    inv.paid_amount = newPaidAmount;
+    inv.items = totals.computedItems;
+    inv.taxable_total = totals.taxableTotal;
+    inv.cgst_total = totals.cgstTotal;
+    inv.sgst_total = totals.sgstTotal;
+    inv.igst_total = totals.igstTotal;
+    inv.old_battery_exchange_count = totals.exQty;
+    inv.old_battery_deduction = totals.exAmt;
+    inv.grand_total = totals.grandTotal;
+    inv.net_payable = totals.netPayable;
+
+    await DuttaSync.saveRecord('invoices', inv);
     await loadAllFromIDB();
-    renderAll();
-    showToast(`${inv.invoice_no} marked as Paid!`, 'success');
+      editInvState = null;
+      closeModal();
+      renderAll();
+      showToast(`Invoice ${inv.invoice_no} updated & stock reconciled!`, 'success');
+    });
   }
 
   function buildInvoicePrintHTML(inv) {
@@ -2278,29 +4673,637 @@
   }
 
   function exportGSTCSV() {
-    if (state.invoices.length === 0) {
-      showToast('No invoices to export.', 'warning');
+    const list = getFilteredInvoices();
+    if (list.length === 0) {
+      showToast('No matching invoices to export.', 'warning');
       return;
     }
-    const headers = ['Invoice No', 'Date', 'Customer Name', 'Phone', 'Buyer GSTIN', 'Taxable Value', 'CGST', 'SGST', 'IGST', 'Old Battery Deduction', 'Net Payable', 'Payment Mode', 'Status'];
-    const rows = state.invoices.map((inv) => [
-      inv.invoice_no,
-      (inv.date_iso || '').slice(0, 10),
-      `"${(inv.customer_name || '').replace(/"/g, '""')}"`,
-      inv.customer_phone || '',
-      inv.buyer_gstin || '',
-      inv.taxable_total,
-      inv.cgst_total,
-      inv.sgst_total,
-      inv.igst_total,
-      inv.old_battery_deduction || 0,
-      inv.net_payable,
-      inv.payment_mode,
-      inv.payment_status
-    ]);
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    downloadFile(csv, `Dutta_Enterprise_GST_Register_${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv');
+    const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['Sl No', 'Invoice / Order No', 'Invoice Date', 'Customer Name', 'Phone', 'Buyer GSTIN', 'Taxable Value (INR)', 'CGST (INR)', 'SGST (INR)', 'IGST (INR)', 'Old Battery Deduction (INR)', 'Billed Amount (INR)', 'Payment Mode', 'Status', 'Paid On'];
+    let totNet = 0;
+    const rows = list.map((inv, i) => {
+      const isPaid = inv.payment_status === 'Paid';
+      const paidOnDisplay = isPaid ? fmtDate(inv.paid_date || inv.date_iso) : '-';
+      totNet += Number(inv.net_payable || 0);
+      return [
+        i + 1,
+        csvEsc(inv.invoice_no),
+        csvEsc(fmtDate(inv.date_iso)),
+        csvEsc(inv.customer_name || ''),
+        csvEsc(inv.customer_phone || ''),
+        csvEsc(inv.buyer_gstin || ''),
+        Number(inv.taxable_total || 0).toFixed(2),
+        Number(inv.cgst_total || 0).toFixed(2),
+        Number(inv.sgst_total || 0).toFixed(2),
+        Number(inv.igst_total || 0).toFixed(2),
+        Number(inv.old_battery_deduction || 0).toFixed(2),
+        Number(inv.net_payable || 0).toFixed(2),
+        csvEsc(inv.payment_mode),
+        csvEsc(inv.payment_status),
+        csvEsc(paidOnDisplay)
+      ];
+    });
+    rows.push(['"TOTAL"', `"${list.length} Bills"`, '""', '""', '""', '""', '', '', '', '', '', totNet.toFixed(2), '""', '""', '""']);
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile(csv, `Dutta_Enterprise_GST_Register_${stamp}.csv`, 'text/csv;charset=utf-8');
     showToast('GST CSV exported!', 'success');
+  }
+
+  // =========================================================================
+  // SCREEN 5B: CUSTOMER & DISTRIBUTOR DATABASE SHEET (2 SEPARATE TABS)
+  // =========================================================================
+  function getDistributorsMeta() {
+    try {
+      return JSON.parse(localStorage.getItem('dutta_distributors_meta') || '{}');
+    } catch {
+      return {};
+    }
+  }
+
+  function saveDistributorsMeta(meta) {
+    localStorage.setItem('dutta_distributors_meta', JSON.stringify(meta));
+  }
+
+  function getDirectoryRows() {
+    const q = (document.getElementById('dir-search')?.value || '').trim().toLowerCase();
+    const typeFilter = state.dirSubTab || 'Customer';
+    const df = (document.getElementById('dir-date-filter')?.value || '').trim();
+
+    const rows = [];
+
+    if (typeFilter === 'Customer') {
+      const assignedIds = state.customers.map((x) => x.party_id).filter(Boolean);
+      state.customers.forEach((c) => {
+        if (!c.party_id) {
+          c.party_id = getNextPartyId('CUST', assignedIds);
+          assignedIds.push(c.party_id);
+        } else if (c.party_id.includes('-')) {
+          c.party_id = c.party_id.replace(/-/g, '');
+        }
+        const custInvs = state.invoices.filter((i) => i.customer_id === c.id || (c.phone && i.customer_phone === c.phone));
+        const latestTs = Math.max(
+          c.updated_at ? new Date(c.updated_at).getTime() : 0,
+          ...custInvs.map((i) => new Date(i.date_iso || 0).getTime())
+        );
+        const dateIso = latestTs ? new Date(latestTs).toISOString() : '';
+        rows.push({
+          type: 'Customer',
+          id: c.id,
+          displayId: c.party_id,
+          name: c.name || '',
+          phone: c.phone || '',
+          email: c.email || '',
+          address: c.address || '',
+          extra: [c.vehicle_no, c.gstin].filter(Boolean).join(' • ') || '-',
+          count: custInvs.length,
+          dateIso,
+          ts: latestTs
+        });
+      });
+    } else {
+      const meta = getDistributorsMeta();
+      const supMap = new Map();
+      state.purchases.forEach((pur) => {
+        const name = (pur.supplier_name || '').trim();
+        if (!name) return;
+        const key = name.toLowerCase();
+        if (!supMap.has(key)) {
+          supMap.set(key, { name, count: 0, totalAmount: 0, ts: 0, bills: [] });
+        }
+        const rec = supMap.get(key);
+        rec.count += 1;
+        rec.totalAmount += Number(pur.qty_added || 0) * Number(pur.buy_rate || 0);
+        const pTs = pur.date_iso ? new Date(pur.date_iso).getTime() : 0;
+        if (pTs > rec.ts) rec.ts = pTs;
+        if (pur.supplier_bill_no) rec.bills.push(pur.supplier_bill_no);
+      });
+      state.products.forEach((p) => {
+        const name = (p.supplier_name || '').trim();
+        if (!name) return;
+        const key = name.toLowerCase();
+        if (!supMap.has(key)) {
+          supMap.set(key, { name, count: 0, totalAmount: 0, ts: p.updated_at ? new Date(p.updated_at).getTime() : 0, bills: [] });
+        }
+      });
+      Object.entries(meta).forEach(([key, m]) => {
+        if (m && m.name && !supMap.has(key)) {
+          supMap.set(key, { name: m.name, count: 0, totalAmount: 0, ts: Date.now(), bills: [] });
+        }
+      });
+
+      const usedDistIds = Object.values(meta).map((m) => m.dist_id).filter(Boolean);
+      let metaDirty = false;
+      supMap.forEach((s, key) => {
+        if (!meta[key]) meta[key] = {};
+        if (!meta[key].dist_id) {
+          meta[key].dist_id = getNextPartyId('DIST', usedDistIds);
+          usedDistIds.push(meta[key].dist_id);
+          metaDirty = true;
+        } else if (meta[key].dist_id.includes('-')) {
+          meta[key].dist_id = meta[key].dist_id.replace(/-/g, '');
+          metaDirty = true;
+        }
+        const m = meta[key];
+        rows.push({
+          type: 'Distributor',
+          id: key,
+          displayId: m.dist_id,
+          name: s.name,
+          phone: m.phone || '',
+          email: m.email || '',
+          address: m.address || '',
+          extra: m.gstin || (s.bills.length ? `Latest Bill: ${s.bills[0]}` : 'SKU Supplier'),
+          count: s.count,
+          dateIso: s.ts ? new Date(s.ts).toISOString() : '',
+          ts: s.ts
+        });
+      });
+      if (metaDirty) saveDistributorsMeta(meta);
+    }
+
+    const filtered = rows.filter((r) => {
+      if (df) {
+        const dStr = r.dateIso ? getLocalDateStr(r.dateIso) : '';
+        if (dStr !== df) return false;
+      }
+      if (!q) return true;
+      return `${r.displayId || r.id} ${r.name} ${r.phone} ${r.email} ${r.address} ${r.extra}`.toLowerCase().includes(q);
+    });
+
+    const dir = state.dirSortDir === 'asc' ? 1 : -1;
+    filtered.sort((a, b) => {
+      switch (state.dirSortBy) {
+        case 'id':
+          return dir * String(a.displayId || a.id).localeCompare(String(b.displayId || b.id));
+        case 'name':
+          return dir * a.name.localeCompare(b.name);
+        case 'email':
+          return dir * a.email.localeCompare(b.email);
+        case 'address':
+          return dir * a.address.localeCompare(b.address);
+        case 'count':
+          return dir * (a.count - b.count);
+        case 'date':
+        default:
+          return dir * (a.ts - b.ts);
+      }
+    });
+
+    return filtered;
+  }
+
+  function openRegisterPartyModal() {
+    const isCust = (state.dirSubTab || 'Customer') === 'Customer';
+    openModal(`
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold text-slate-900">Register New ${isCust ? 'Customer' : 'Distributor'}</h2>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+      <form onsubmit="App.submitRegisterParty(event, '${isCust ? 'Customer' : 'Distributor'}')" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">${isCust ? 'Customer' : 'Distributor / Supplier'} Name *</label>
+          <input id="reg-name" type="text" required placeholder="Letters only" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">10-Digit Mobile ${isCust ? '*' : '(Optional)'}</label>
+            <input id="reg-phone" type="tel" maxlength="10" ${isCust ? 'required' : ''} placeholder="e.g. 9876543210" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Email ID (Optional)</label>
+            <input id="reg-email" type="email" placeholder="name@example.com" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Address (Optional)</label>
+          <input id="reg-address" type="text" placeholder="Village / Town, Pin" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          ${isCust ? `
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Vehicle No (Optional)</label>
+              <input id="reg-vehicle" type="text" placeholder="WB 42 AB 1234" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase" />
+            </div>
+          ` : ''}
+          <div class="${isCust ? '' : 'sm:col-span-2'}">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">GSTIN (Optional)</label>
+            <input id="reg-gstin" type="text" maxlength="15" placeholder="15-char GSTIN" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase" />
+          </div>
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+          Register ${isCust ? 'Customer' : 'Distributor'}
+        </button>
+      </form>
+    `);
+  }
+
+  async function submitRegisterParty(e, type) {
+    e.preventDefault();
+    return withFormLock(e.target, 'reg-party-' + type, async () => {
+      const nameCheck = validateCustomerName(document.getElementById('reg-name').value);
+      if (!nameCheck.valid) {
+        showToast(nameCheck.msg, 'error');
+        return;
+      }
+      const phoneRaw = document.getElementById('reg-phone').value.trim();
+      let phoneVal = '';
+      if (type === 'Customer' || phoneRaw) {
+        const pc = validateIndianMobile(phoneRaw);
+        if (!pc.valid) {
+          showToast(pc.msg, 'error');
+          return;
+        }
+        phoneVal = pc.value;
+      }
+      const emailCheck = validateEmail(document.getElementById('reg-email').value);
+      if (!emailCheck.valid) {
+        showToast(emailCheck.msg, 'error');
+        return;
+      }
+      const gstinCheck = validateGSTIN(document.getElementById('reg-gstin').value);
+      if (!gstinCheck.valid) {
+        showToast(gstinCheck.msg, 'error');
+        return;
+      }
+      const address = (document.getElementById('reg-address')?.value || '').trim();
+
+      const uniq = validateUniqueParty({
+        type,
+        name: nameCheck.value,
+        phone: phoneVal,
+        email: emailCheck.value,
+        gstin: gstinCheck.value
+      });
+      if (!uniq.valid) {
+        showToast(uniq.msg, 'error');
+        return;
+      }
+
+      if (type === 'Customer') {
+        const existingCustIds = state.customers.map((x) => x.party_id).filter(Boolean);
+        const newCust = {
+          id: 'cust-' + phoneVal,
+          party_id: getNextPartyId('CUST', existingCustIds),
+          name: nameCheck.value,
+          phone: phoneVal,
+          email: emailCheck.value,
+          address,
+          vehicle_no: (document.getElementById('reg-vehicle')?.value || '').trim().toUpperCase(),
+          gstin: gstinCheck.value,
+          total_billed: 0,
+          total_paid: 0,
+          balance_due: 0,
+          payment_history: []
+        };
+        await DuttaSync.saveRecord('customers', newCust);
+        await loadAllFromIDB();
+      } else {
+        const meta = getDistributorsMeta();
+        const key = nameCheck.value.toLowerCase();
+        const usedDistIds = Object.values(meta).map((m) => m.dist_id).filter(Boolean);
+        meta[key] = {
+          dist_id: getNextPartyId('DIST', usedDistIds),
+          name: nameCheck.value,
+          phone: phoneVal,
+          email: emailCheck.value,
+          address,
+          gstin: gstinCheck.value
+        };
+        saveDistributorsMeta(meta);
+      }
+
+      closeModal();
+      renderAll();
+      showToast(`${type} registered successfully!`, 'success');
+    });
+  }
+
+  function openEditDistributorModal(supKey) {
+    const rows = getDirectoryRows();
+    const rec = rows.find((r) => r.id === supKey);
+    if (!rec) return;
+    openModal(`
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold text-slate-900">Edit Distributor Details</h2>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+      <form onsubmit="App.submitEditDistributor(event, '${esc(supKey)}')" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Distributor / Supplier Name</label>
+          <input type="text" disabled value="${esc(rec.name)}" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-sm font-semibold text-slate-600" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">10-Digit Mobile (Optional)</label>
+            <input id="edist-phone" type="tel" maxlength="10" value="${esc(rec.phone || '')}" placeholder="e.g. 9876543210" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Email ID (Optional)</label>
+            <input id="edist-email" type="email" value="${esc(rec.email || '')}" placeholder="supplier@example.com" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Address (Optional)</label>
+          <input id="edist-address" type="text" value="${esc(rec.address || '')}" placeholder="City / Market / Pin" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">GSTIN / Notes (Optional)</label>
+          <input id="edist-gstin" type="text" maxlength="15" value="${esc(rec.extra && !rec.extra.startsWith('Latest Bill') && rec.extra !== 'SKU Supplier' ? rec.extra : '')}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase" />
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">Save Distributor Info</button>
+      </form>
+    `);
+  }
+
+  async function submitEditDistributor(e, supKey) {
+    e.preventDefault();
+    return withFormLock(e.target, 'edit-dist-' + supKey, async () => {
+      const phoneRaw = document.getElementById('edist-phone').value.trim();
+      if (phoneRaw) {
+        const pc = validateIndianMobile(phoneRaw);
+        if (!pc.valid) {
+          showToast(pc.msg, 'error');
+          return;
+        }
+      }
+      const emailCheck = validateEmail(document.getElementById('edist-email').value);
+      if (!emailCheck.valid) {
+        showToast(emailCheck.msg, 'error');
+        return;
+      }
+      const gstinRaw = document.getElementById('edist-gstin').value.trim().toUpperCase();
+      if (gstinRaw) {
+        const gc = validateGSTIN(gstinRaw);
+        if (!gc.valid) {
+          showToast(gc.msg, 'error');
+          return;
+        }
+      }
+      const uniqCheck = validateUniqueParty({
+        type: 'Distributor',
+        excludeId: supKey,
+        phone: phoneRaw,
+        email: emailCheck.value,
+        gstin: gstinRaw
+      });
+      if (!uniqCheck.valid) {
+        showToast(uniqCheck.msg, 'error');
+        return;
+      }
+      const meta = getDistributorsMeta();
+      const existingDistId = (meta[supKey] && meta[supKey].dist_id) || getNextPartyId('DIST', Object.values(meta).map((m) => m.dist_id).filter(Boolean));
+      meta[supKey] = {
+        dist_id: existingDistId,
+        phone: phoneRaw,
+        email: emailCheck.value,
+        address: (document.getElementById('edist-address')?.value || '').trim(),
+        gstin: gstinRaw
+      };
+      saveDistributorsMeta(meta);
+      closeModal();
+      renderDirectory();
+      showToast('Distributor details saved!', 'success');
+    });
+  }
+
+  function toggleDirectorySort(col) {
+    if (state.dirSortBy === col) {
+      state.dirSortDir = state.dirSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      state.dirSortBy = col;
+      state.dirSortDir = col === 'name' || col === 'type' ? 'asc' : 'desc';
+    }
+    state.dirPage = 1;
+    renderDirectory();
+  }
+
+  function clearDirectoryDate() {
+    const el = document.getElementById('dir-date-filter');
+    if (el) el.value = '';
+    state.dirPage = 1;
+    renderDirectory();
+  }
+
+  function setDirectoryPage(page) {
+    state.dirPage = Math.max(1, Number(page) || 1);
+    renderDirectory();
+  }
+
+  function setDirectoryPageSize(size) {
+    state.dirPageSize = Math.max(1, Number(size) || 25);
+    state.dirPage = 1;
+    renderDirectory();
+  }
+
+  function renderDirectory() {
+    const box = document.getElementById('dir-list');
+    const pagBox = document.getElementById('dir-pagination');
+    if (!box) return;
+
+    const list = getDirectoryRows();
+    if (list.length === 0) {
+      box.innerHTML = '<div class="text-center py-8 text-slate-400 text-sm">No customers or distributors found.</div>';
+      if (pagBox) pagBox.innerHTML = '';
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(list.length / state.dirPageSize));
+    if (state.dirPage > totalPages) state.dirPage = totalPages;
+    const startIdx = (state.dirPage - 1) * state.dirPageSize;
+    const pageItems = list.slice(startIdx, startIdx + state.dirPageSize);
+
+    let totCount = 0;
+    list.forEach((r) => {
+      totCount += r.count;
+    });
+
+    const rowsHtml = pageItems.map((r, idx) => {
+      const slNo = startIdx + idx + 1;
+      const isCust = r.type === 'Customer';
+      return `
+        <tr class="bg-white">
+          <td class="font-semibold text-slate-500">${slNo}</td>
+          <td class="font-mono text-[11px] font-semibold text-slate-700">${esc(r.displayId || r.id)}</td>
+          <td class="font-semibold text-slate-900">${esc(r.name)}</td>
+          <td>
+            ${r.phone ? `<a href="tel:${esc(r.phone)}" title="Call ${esc(r.phone)}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold"><i data-lucide="phone" class="w-3 h-3"></i>${esc(r.phone)}</a>` : '<span class="text-slate-400">-</span>'}
+          </td>
+          <td class="text-slate-600">${r.email ? `<a href="mailto:${esc(r.email)}" class="text-blue-700 hover:underline">${esc(r.email)}</a>` : '<span class="text-slate-400">-</span>'}</td>
+          <td class="text-slate-600">${esc(r.address || '-')}</td>
+          <td class="text-slate-600">${esc(r.extra)}</td>
+          <td class="text-right">${r.count}</td>
+          <td class="text-slate-600">${r.dateIso ? fmtDate(r.dateIso) : '-'}</td>
+          <td class="text-right">
+            ${isCust ? `
+              <button onclick="App.openEditCustomerModal('${esc(r.id)}')" title="Edit Customer" class="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200">
+                <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+              </button>
+            ` : `
+              <button onclick="App.openEditDistributorModal('${esc(r.id)}')" title="Edit Distributor" class="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200">
+                <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+              </button>
+            `}
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    box.innerHTML = `
+      <table class="dt-table text-left">
+        <thead>
+          <tr>
+            <th>Sl No</th>
+            <th class="sortable" onclick="App.toggleDirectorySort('id')">${state.dirSubTab === 'Customer' ? 'Customer ID' : 'Distributor ID'} ${sortArrow(state.dirSortBy, 'id', state.dirSortDir)}</th>
+            <th class="sortable" onclick="App.toggleDirectorySort('name')">${state.dirSubTab === 'Customer' ? 'Customer Name' : 'Distributor Name'} ${sortArrow(state.dirSortBy, 'name', state.dirSortDir)}</th>
+            <th>Mobile</th>
+            <th class="sortable" onclick="App.toggleDirectorySort('email')">Email ID ${sortArrow(state.dirSortBy, 'email', state.dirSortDir)}</th>
+            <th class="sortable" onclick="App.toggleDirectorySort('address')">Address ${sortArrow(state.dirSortBy, 'address', state.dirSortDir)}</th>
+            <th>Vehicle / GSTIN / Ref</th>
+            <th class="sortable text-right" onclick="App.toggleDirectorySort('count')">Entries ${sortArrow(state.dirSortBy, 'count', state.dirSortDir)}</th>
+            <th class="sortable" onclick="App.toggleDirectorySort('date')">Last Date ${sortArrow(state.dirSortBy, 'date', state.dirSortDir)}</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+        <tfoot class="bg-slate-50 font-bold text-xs text-slate-800 border-t border-slate-300">
+          <tr>
+            <td colspan="7" class="text-right">TOTAL (${list.length} ${state.dirSubTab === 'Customer' ? 'Customers' : 'Distributors'})</td>
+            <td class="text-right">${totCount}</td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+    `;
+
+    if (pagBox) {
+      const endIdx = Math.min(list.length, startIdx + state.dirPageSize);
+      pagBox.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span>Showing <b>${startIdx + 1}–${endIdx}</b> of <b>${list.length}</b></span>
+          <select onchange="App.setDirectoryPageSize(this.value)" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+            <option value="25" ${state.dirPageSize === 25 ? 'selected' : ''}>25 / page</option>
+            <option value="50" ${state.dirPageSize === 50 ? 'selected' : ''}>50 / page</option>
+            <option value="100" ${state.dirPageSize === 100 ? 'selected' : ''}>100 / page</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" onclick="App.setDirectoryPage(${state.dirPage - 1})" ${state.dirPage <= 1 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+            ← Prev
+          </button>
+          <span class="px-2 font-semibold">Page ${state.dirPage} / ${totalPages}</span>
+          <button type="button" onclick="App.setDirectoryPage(${state.dirPage + 1})" ${state.dirPage >= totalPages ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+            Next →
+          </button>
+        </div>
+      `;
+    }
+    if (window.lucide) lucide.createIcons();
+  }
+
+  function buildDirectoryHTML(forExcel = false) {
+    const list = getDirectoryRows();
+    const nowStr = fmtDateTimeIST();
+
+    return `
+      <div style="font-family:Arial,Helvetica,sans-serif; color:#0f172a;">
+        <div style="display:flex; justify-content:space-between; border-bottom:2px solid #0f172a; padding-bottom:8px; margin-bottom:10px;">
+          <div>
+            <div style="font-size:16px; font-weight:800;">${esc(state.shop.shop_name)} — ${state.dirSubTab === 'Customer' ? 'CUSTOMERS' : 'DISTRIBUTORS'} DATABASE</div>
+            <div style="font-size:11px; color:#475569;">GSTIN: ${esc(state.shop.gstin)} | Ph: ${esc(state.shop.phone)}</div>
+          </div>
+          <div style="text-align:right; font-size:11px;">
+            <div><b>Generated:</b> ${esc(nowStr)}</div>
+            <div><b>Total:</b> ${list.length}</div>
+          </div>
+        </div>
+        <table border="${forExcel ? '1' : '0'}" style="width:100%; border-collapse:collapse; font-size:11px;">
+          <thead>
+            <tr style="background:#f8fafc; color:#334155; border-bottom:1.5px solid #94a3b8;">
+              <th style="padding:6px; text-align:left;">Sl No</th>
+              <th style="padding:6px; text-align:left;">${state.dirSubTab === 'Customer' ? 'Customer ID' : 'Distributor ID'}</th>
+              <th style="padding:6px; text-align:left;">Name</th>
+              <th style="padding:6px; text-align:left;">Mobile</th>
+              <th style="padding:6px; text-align:left;">Email ID</th>
+              <th style="padding:6px; text-align:left;">Address</th>
+              <th style="padding:6px; text-align:left;">Vehicle / GSTIN / Ref</th>
+              <th style="padding:6px; text-align:right;">Entries</th>
+              <th style="padding:6px; text-align:left;">Last Date</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.map((r, i) => `
+              <tr style="background:${r.type === 'Customer' ? '#f8fafc' : '#fffbeb'}; border-bottom:1px solid #cbd5e1;">
+                <td style="padding:5px;">${i + 1}</td>
+                <td style="padding:5px;">${esc(r.displayId || r.id)}</td>
+                <td style="padding:5px; font-weight:700;">${esc(r.name)}</td>
+                <td style="padding:5px;">${esc(r.phone || '-')}</td>
+                <td style="padding:5px;">${esc(r.email || '-')}</td>
+                <td style="padding:5px;">${esc(r.address || '-')}</td>
+                <td style="padding:5px;">${esc(r.extra)}</td>
+                <td style="padding:5px; text-align:right;">${r.count}</td>
+                <td style="padding:5px;">${r.dateIso ? fmtDate(r.dateIso) : '-'}</td>
+              </tr>
+            `).join('')}
+            <tr style="background:#e2e8f0; font-weight:800; border-top:2px solid #0f172a;">
+              <td colspan="9" style="padding:6px; text-align:right;">TOTAL (${list.length} ${state.dirSubTab === 'Customer' ? 'Customers' : 'Distributors'})</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function exportDirectoryExcel() {
+    if (getDirectoryRows().length === 0) {
+      showToast('No party records to export.', 'warning');
+      return;
+    }
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="UTF-8" /></head>
+      <body>${buildDirectoryHTML(true)}</body>
+      </html>
+    `;
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile('\uFEFF' + html, `Dutta_Enterprise_Party_DB_${stamp}.xls`, 'application/vnd.ms-excel;charset=utf-8');
+    showToast('Party Database Excel (.xls) downloaded!', 'success');
+  }
+
+  function printDirectoryPDF() {
+    if (getDirectoryRows().length === 0) {
+      showToast('No party records to print.', 'warning');
+      return;
+    }
+    document.getElementById('print-area').innerHTML = buildDirectoryHTML(false);
+    window.print();
+  }
+
+  function exportDirectoryCSV() {
+    const list = getDirectoryRows();
+    if (list.length === 0) {
+      showToast('No party records to export.', 'warning');
+      return;
+    }
+    const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const idHeader = state.dirSubTab === 'Customer' ? 'Customer ID' : 'Distributor ID';
+    const headers = ['Sl No', idHeader, 'Name', 'Mobile', 'Email ID', 'Address', 'Vehicle / GSTIN / Ref', 'Entries', 'Last Date'];
+    const rows = list.map((r, i) => [
+      i + 1,
+      csvEsc(r.displayId || r.id),
+      csvEsc(r.name),
+      csvEsc(r.phone || '-'),
+      csvEsc(r.email || '-'),
+      csvEsc(r.address || '-'),
+      csvEsc(r.extra),
+      r.count,
+      csvEsc(r.dateIso ? fmtDate(r.dateIso) : '-')
+    ]);
+    rows.push(['"TOTAL"', `"${list.length} ${state.dirSubTab}"`, '""', '""', '""', '""', '""', '', '""']);
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile(csv, `Dutta_Enterprise_Party_DB_${stamp}.csv`, 'text/csv;charset=utf-8');
+    showToast('Party Database CSV exported!', 'success');
   }
 
   // =========================================================================
@@ -2357,33 +5360,35 @@
 
   async function saveShopProfile(e) {
     e.preventDefault();
-    const gstinCheck = validateGSTIN(document.getElementById('set-gstin').value);
-    if (!gstinCheck.valid) {
-      showToast(gstinCheck.msg, 'error');
-      return;
-    }
-    const phoneCheck = validateIndianMobile(document.getElementById('set-phone').value);
-    if (!phoneCheck.valid) {
-      showToast(phoneCheck.msg, 'error');
-      return;
-    }
+    return withFormLock(e.target, 'shop-profile', async () => {
+      const gstinCheck = validateGSTIN(document.getElementById('set-gstin').value);
+      if (!gstinCheck.valid) {
+        showToast(gstinCheck.msg, 'error');
+        return;
+      }
+      const phoneCheck = validateIndianMobile(document.getElementById('set-phone').value);
+      if (!phoneCheck.valid) {
+        showToast(phoneCheck.msg, 'error');
+        return;
+      }
 
-    const stateRaw = document.getElementById('set-state').value.trim();
-    const match = stateRaw.match(/^(.+?)\s*\((\d{2})\)$/);
+      const stateRaw = document.getElementById('set-state').value.trim();
+      const match = stateRaw.match(/^(.+?)\s*\((\d{2})\)$/);
 
-    state.shop.shop_name = document.getElementById('set-shop-name').value.trim();
-    state.shop.gstin = gstinCheck.value;
-    state.shop.phone = phoneCheck.value;
-    state.shop.address = document.getElementById('set-address').value.trim();
-    state.shop.state_name = match ? match[1].trim() : stateRaw;
-    state.shop.state_code = match ? match[2] : '19';
-    state.shop.invoice_prefix = document.getElementById('set-prefix').value.trim().toUpperCase() || 'DE';
-    state.shop.default_print_size = document.getElementById('set-print-size').value;
+      state.shop.shop_name = document.getElementById('set-shop-name').value.trim();
+      state.shop.gstin = gstinCheck.value;
+      state.shop.phone = phoneCheck.value;
+      state.shop.address = document.getElementById('set-address').value.trim();
+      state.shop.state_name = match ? match[1].trim() : stateRaw;
+      state.shop.state_code = match ? match[2] : '19';
+      state.shop.invoice_prefix = document.getElementById('set-prefix').value.trim().toUpperCase() || 'DE';
+      state.shop.default_print_size = document.getElementById('set-print-size').value;
 
-    await DuttaSync.saveRecord('shop_settings', state.shop);
-    applyShopHeader();
-    updateNextInvoiceLabel();
-    showToast('Shop profile saved!', 'success');
+      await DuttaSync.saveRecord('shop_settings', state.shop);
+      applyShopHeader();
+      updateNextInvoiceLabel();
+      showToast('Shop profile saved!', 'success');
+    });
   }
 
   async function updateStorageStatusBox() {
@@ -2536,6 +5541,10 @@
   // Expose public API
   window.App = {
     navigate,
+    renderProfitLoss,
+    exportPnLExcel,
+    printPnLPDF,
+    exportPnLCSV,
     addToCart,
     updateCartItem,
     clearCart,
@@ -2547,6 +5556,13 @@
     checkDuplicateSKU,
     submitNewItem,
     openStockInModal,
+    renderGenericSupplierAutocomplete,
+    openEditSkuModal,
+    submitEditSku,
+    toggleStockSort,
+    clearStockDate,
+    setStockPage,
+    setStockPageSize,
     openStockSummaryModal,
     downloadStockExcel,
     printStockSummaryPDF,
@@ -2557,12 +5573,56 @@
     submitDistributorLog,
     openRecordPaymentModal,
     submitUdharPayment,
+    confirmUdharPayment,
+    cancelUdharConfirm,
+    toggleKhataSort,
+    clearKhataDate,
+    setKhataPage,
+    setKhataPageSize,
+    openEditCustomerModal,
+    submitEditCustomer,
+    printCustomerLedger,
+    openCustomerPdfModal,
+    deleteKhataCustomer,
+    confirmDeleteKhataCustomer,
+    exportKhataExcel,
+    printKhataPDF,
+    exportKhataCSV,
     sendUdharWhatsApp,
+    toggleInvoiceSort,
     markInvoicePaid,
+    submitMarkInvoicePaid,
+    cancelMarkInvoiceConfirm,
+    confirmMarkInvoicePaid,
+    openEditInvoiceModal,
+    onEditInvSkuChange,
+    updateEditInvItem,
+    addEditInvItem,
+    removeEditInvItem,
+    recalcEditInvoiceSummary,
+    submitEditInvoice,
+    clearInvoiceDate,
+    setInvoicePage,
+    setInvoicePageSize,
+    deleteInvoicePrompt,
+    confirmDeleteInvoice,
+    exportInvoicesExcel,
+    printInvoicesPDF,
     openInvoiceModal,
     togglePrintSize,
     shareInvoiceWhatsApp,
     copyInvoiceText,
+    toggleDirectorySort,
+    clearDirectoryDate,
+    setDirectoryPage,
+    setDirectoryPageSize,
+    openRegisterPartyModal,
+    submitRegisterParty,
+    openEditDistributorModal,
+    submitEditDistributor,
+    exportDirectoryExcel,
+    printDirectoryPDF,
+    exportDirectoryCSV,
     exportGSTCSV,
     saveShopProfile,
     lockPersistentStorage,
