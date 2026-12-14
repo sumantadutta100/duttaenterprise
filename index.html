@@ -34,6 +34,10 @@
     #print-area { display: none; }
 
     @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
       body {
         background: #ffffff !important;
         margin: 0 !important;
@@ -424,8 +428,8 @@
             <p class="text-xs sm:text-sm text-slate-500">Manage inventory, bulk-edit prices, and log distributor bills</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <button onclick="App.exportStockSummaryCSV()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5">
-              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Export Summary
+            <button onclick="App.openStockSummaryModal()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Export Summary (Excel / PDF)
             </button>
             <button onclick="App.openAddItemModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5">
               <i data-lucide="plus" class="w-4 h-4"></i> Add New SKU

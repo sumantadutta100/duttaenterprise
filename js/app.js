@@ -1662,50 +1662,218 @@
     showToast('New SKU added!', 'success');
   }
 
-  function exportStockSummaryCSV() {
-    if (state.products.length === 0) {
-      showToast('No stock items to export.', 'warning');
-      return;
-    }
-    const headers = ['Category', 'Brand', 'Model Name', 'Size / Variant', 'HSN', 'GST %', 'Buy Rate (INR)', 'MRP (INR)', 'Stock Qty', 'Min Alert', 'Buy Value (INR)', 'MRP Value (INR)', 'Status'];
-    let totalQty = 0, totalBuyVal = 0, totalMrpVal = 0;
-
+  function getStockSummaryRows(sortOrder = 'high-to-low') {
     const rows = state.products.map((p) => {
       const qty = Number(p.stock || 0);
+      const min = Number(p.min_alert || 0);
       const buy = Number(p.buy_rate || 0);
       const mrp = Number(p.mrp || 0);
       const buyVal = Number((qty * buy).toFixed(2));
       const mrpVal = Number((qty * mrp).toFixed(2));
-      totalQty += qty;
-      totalBuyVal += buyVal;
-      totalMrpVal += mrpVal;
-      const status = qty <= Number(p.min_alert || 0) ? 'LOW STOCK' : 'OK';
-      const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
+      let level = 'healthy';
+      let statusLabel = 'OK / IN STOCK';
+      let rowBg = '#f0fdf4';
+      let badgeBg = '#dcfce7';
+      let badgeText = '#15803d';
+
+      if (qty === 0 || qty <= Math.floor(min / 2)) {
+        level = 'critical';
+        statusLabel = qty === 0 ? 'OUT OF STOCK - REFILL' : 'CRITICAL - REFILL NOW';
+        rowBg = '#fef2f2';
+        badgeBg = '#fee2e2';
+        badgeText = '#b91c1c';
+      } else if (qty <= min) {
+        level = 'low';
+        statusLabel = 'LOW STOCK - REFILL SOON';
+        rowBg = '#fffbeb';
+        badgeBg = '#fef3c7';
+        badgeText = '#b45309';
+      }
+
+      return { p, qty, min, buy, mrp, buyVal, mrpVal, level, statusLabel, rowBg, badgeBg, badgeText };
+    });
+
+    if (sortOrder === 'low-to-high') {
+      rows.sort((a, b) => a.qty - b.qty || (a.p.brand + a.p.model_name).localeCompare(b.p.brand + b.p.model_name));
+    } else {
+      rows.sort((a, b) => b.qty - a.qty || (a.p.brand + a.p.model_name).localeCompare(b.p.brand + b.p.model_name));
+    }
+    return rows;
+  }
+
+  function buildStockReportHTML(sortOrder = 'high-to-low', forExcel = false) {
+    const rows = getStockSummaryRows(sortOrder);
+    const nowStr = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    const totalQty = rows.reduce((s, r) => s + r.qty, 0);
+    const totalBuy = rows.reduce((s, r) => s + r.buyVal, 0);
+    const totalMrp = rows.reduce((s, r) => s + r.mrpVal, 0);
+    const refillCount = rows.filter((r) => r.level !== 'healthy').length;
+
+    return `
+      <div style="font-family:Arial,Helvetica,sans-serif; color:#0f172a;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #0f172a; padding-bottom:8px; margin-bottom:10px;">
+          <div>
+            <div style="font-size:16px; font-weight:800;">${esc(state.shop.shop_name)} — STOCK &amp; REFILL SUMMARY</div>
+            <div style="font-size:11px; color:#475569;">GSTIN: ${esc(state.shop.gstin)} | Ph: ${esc(state.shop.phone)}</div>
+          </div>
+          <div style="text-align:right; font-size:11px;">
+            <div><b>Generated:</b> ${esc(nowStr)}</div>
+            <div><b>Total SKUs:</b> ${rows.length} | <b>Need Refill:</b> <span style="color:#b91c1c; font-weight:700;">${refillCount}</span></div>
+          </div>
+        </div>
+        <table border="${forExcel ? '1' : '0'}" style="width:100%; border-collapse:collapse; font-size:11px;">
+          <thead>
+            <tr style="background:#0f172a; color:#ffffff;">
+              <th style="padding:6px; text-align:left;">#</th>
+              <th style="padding:6px; text-align:left;">Item / Variant</th>
+              <th style="padding:6px; text-align:left;">Category</th>
+              <th style="padding:6px; text-align:left;">HSN</th>
+              <th style="padding:6px; text-align:right;">Buy ₹</th>
+              <th style="padding:6px; text-align:right;">MRP ₹</th>
+              <th style="padding:6px; text-align:right;">Stock</th>
+              <th style="padding:6px; text-align:right;">Min</th>
+              <th style="padding:6px; text-align:right;">MRP Val ₹</th>
+              <th style="padding:6px; text-align:center;">Refill Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map((r, i) => `
+              <tr style="background:${r.rowBg}; border-bottom:1px solid #cbd5e1;">
+                <td style="padding:5px;">${i + 1}</td>
+                <td style="padding:5px;"><b>${esc(r.p.brand)} ${esc(r.p.model_name)}</b> ${r.p.size_spec ? '(' + esc(r.p.size_spec) + ')' : ''}</td>
+                <td style="padding:5px;">${esc(r.p.category)}</td>
+                <td style="padding:5px;">${esc(r.p.hsn)}</td>
+                <td style="padding:5px; text-align:right;">${r.buy.toFixed(2)}</td>
+                <td style="padding:5px; text-align:right;">${r.mrp.toFixed(2)}</td>
+                <td style="padding:5px; text-align:right; font-weight:800; color:${r.badgeText};">${r.qty}</td>
+                <td style="padding:5px; text-align:right;">${r.min}</td>
+                <td style="padding:5px; text-align:right;">${r.mrpVal.toFixed(2)}</td>
+                <td style="padding:5px; text-align:center;">
+                  <span style="background:${r.badgeBg}; color:${r.badgeText}; padding:2px 6px; border-radius:4px; font-weight:700; font-size:10px;">${r.statusLabel}</span>
+                </td>
+              </tr>
+            `).join('')}
+            <tr style="background:#e2e8f0; font-weight:800; border-top:2px solid #0f172a;">
+              <td colspan="6" style="padding:6px; text-align:right;">TOTAL (Scrap Batteries: ${state.shop.scrap_battery_stock || 0})</td>
+              <td style="padding:6px; text-align:right;">${totalQty}</td>
+              <td style="padding:6px;"></td>
+              <td style="padding:6px; text-align:right;">${totalMrp.toFixed(2)}</td>
+              <td style="padding:6px; text-align:center;">Buy Val: ${fmtINR(totalBuy)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function openStockSummaryModal(sortOrder = 'high-to-low') {
+    if (state.products.length === 0) {
+      showToast('No stock items to export.', 'warning');
+      return;
+    }
+    const rows = getStockSummaryRows(sortOrder);
+    const critCount = rows.filter((r) => r.level === 'critical').length;
+    const lowCount = rows.filter((r) => r.level === 'low').length;
+    const okCount = rows.filter((r) => r.level === 'healthy').length;
+    const nowStr = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+
+    openModal(`
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900">Stock &amp; Refill Summary</h2>
+          <div class="text-[11px] text-slate-500">As of ${esc(nowStr)}</div>
+        </div>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 mb-3 text-center text-xs">
+        <div class="p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-bold">${critCount} Critical</div>
+        <div class="p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-bold">${lowCount} Low Stock</div>
+        <div class="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">${okCount} Healthy</div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <select id="stock-export-sort" onchange="App.openStockSummaryModal(this.value)" class="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold bg-white">
+          <option value="high-to-low" ${sortOrder === 'high-to-low' ? 'selected' : ''}>Sort: High to Low Stock</option>
+          <option value="low-to-high" ${sortOrder === 'low-to-high' ? 'selected' : ''}>Sort: Refill Needed First (Low to High)</option>
+        </select>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" onclick="App.downloadStockExcel(document.getElementById('stock-export-sort').value)" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+            Excel (.xls)
+          </button>
+          <button type="button" onclick="App.printStockSummaryPDF(document.getElementById('stock-export-sort').value)" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">
+            PDF / Print
+          </button>
+          <button type="button" onclick="App.exportStockSummaryCSV(document.getElementById('stock-export-sort').value)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">
+            CSV
+          </button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto max-h-[55vh] border border-slate-200 rounded-xl p-2 bg-white">
+        ${buildStockReportHTML(sortOrder, false)}
+      </div>
+    `);
+  }
+
+  function downloadStockExcel(sortOrder = 'high-to-low') {
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="UTF-8" /></head>
+      <body>${buildStockReportHTML(sortOrder, true)}</body>
+      </html>
+    `;
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile('\uFEFF' + html, `Dutta_Enterprise_Stock_Summary_${stamp}.xls`, 'application/vnd.ms-excel;charset=utf-8');
+    showToast('Excel (.xls) Stock Summary downloaded!', 'success');
+  }
+
+  function printStockSummaryPDF(sortOrder = 'high-to-low') {
+    document.getElementById('print-area').innerHTML = buildStockReportHTML(sortOrder, false);
+    window.print();
+  }
+
+  function exportStockSummaryCSV(sortOrder = 'high-to-low') {
+    if (state.products.length === 0) {
+      showToast('No stock items to export.', 'warning');
+      return;
+    }
+    const rowsData = getStockSummaryRows(sortOrder);
+    const nowStr = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    const headers = ['Category', 'Brand', 'Model Name', 'Size / Variant', 'HSN', 'GST %', 'Buy Rate (INR)', 'MRP (INR)', 'Stock Qty', 'Min Alert', 'Buy Value (INR)', 'MRP Value (INR)', 'Refill Status'];
+    let totalQty = 0, totalBuyVal = 0, totalMrpVal = 0;
+
+    const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = rowsData.map((r) => {
+      totalQty += r.qty;
+      totalBuyVal += r.buyVal;
+      totalMrpVal += r.mrpVal;
       return [
-        csvEsc(p.category),
-        csvEsc(p.brand),
-        csvEsc(p.model_name),
-        csvEsc(p.size_spec),
-        csvEsc(p.hsn),
-        p.gst_rate,
-        buy.toFixed(2),
-        mrp.toFixed(2),
-        qty,
-        p.min_alert,
-        buyVal.toFixed(2),
-        mrpVal.toFixed(2),
-        status
+        csvEsc(r.p.category),
+        csvEsc(r.p.brand),
+        csvEsc(r.p.model_name),
+        csvEsc(r.p.size_spec),
+        csvEsc(r.p.hsn),
+        r.p.gst_rate,
+        r.buy.toFixed(2),
+        r.mrp.toFixed(2),
+        r.qty,
+        r.min,
+        r.buyVal.toFixed(2),
+        r.mrpVal.toFixed(2),
+        csvEsc(r.statusLabel)
       ];
     });
 
     rows.push([
-      '"TOTAL"', '""', '""', '""', '""', '', '', '',
-      totalQty, '', totalBuyVal.toFixed(2), totalMrpVal.toFixed(2), `Scrap Battery: ${state.shop.scrap_battery_stock || 0}`
+      '"TOTAL"', `"Generated: ${nowStr}"`, '""', '""', '""', '', '', '',
+      totalQty, '', totalBuyVal.toFixed(2), totalMrpVal.toFixed(2), `"Scrap Battery: ${state.shop.scrap_battery_stock || 0}"`
     ]);
 
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    downloadFile(csv, `Dutta_Enterprise_Stock_Summary_${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv');
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    downloadFile(csv, `Dutta_Enterprise_Stock_Summary_${stamp}.csv`, 'text/csv;charset=utf-8');
     showToast('Stock & Price Summary CSV exported!', 'success');
   }
 
@@ -2351,10 +2519,13 @@
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
+    a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 1500);
   }
 
   // Expose public API
@@ -2371,6 +2542,9 @@
     checkDuplicateSKU,
     submitNewItem,
     openStockInModal,
+    openStockSummaryModal,
+    downloadStockExcel,
+    printStockSummaryPDF,
     exportStockSummaryCSV,
     submitQuickStockIn,
     saveBulkPrices,
