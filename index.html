@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>M/S DUTTA ENTERPRISE — GST Billing & Stock Control</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+    }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Print Styles for A5 and A4 */
+    #print-area { display: none; }
+
+    @media print {
+      body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      #app-shell, #modal-backdrop, #toast-container {
+        display: none !important;
+      }
+      #print-area {
+        display: block !important;
+        width: 100%;
+        color: #000000;
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      body.print-a5 #print-area {
+        font-size: 10px;
+        line-height: 1.3;
+      }
+      body.print-a4 #print-area {
+        font-size: 12px;
+        line-height: 1.4;
+      }
+      @page {
+        margin: 8mm;
+      }
+    }
+  </style>
+</head>
+<body class="print-a5 pb-20 lg:pb-6">
+
+  <!-- ===================================================================== -->
+  <!-- APP SHELL                                                             -->
+  <!-- ===================================================================== -->
+  <div id="app-shell" class="min-h-screen flex flex-col">
+
+    <!-- Top Header + Desktop Navigation -->
+    <header class="bg-slate-900 text-white sticky top-0 z-40 shadow-md">
+      <div class="max-w-7xl mx-auto px-3 sm:px-6">
+        <div class="flex items-center justify-between h-14 sm:h-16 gap-3">
+          <!-- Brand -->
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-amber-500 text-slate-900 font-black flex items-center justify-center shrink-0 shadow">
+              DE
+            </div>
+            <div class="min-w-0">
+              <div id="hdr-shop-name" class="font-bold text-sm sm:text-base tracking-tight truncate">M/S DUTTA ENTERPRISE</div>
+              <div class="text-[11px] text-slate-300 truncate">
+                GSTIN: <span id="hdr-gstin">19CTHPD7177B1ZN</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Desktop 7-Screen Top Nav -->
+          <nav id="desktop-nav" class="hidden lg:flex items-center gap-1">
+            <button data-nav="dashboard" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard
+            </button>
+            <button data-nav="pos" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="receipt" class="w-4 h-4"></i> Quick Bill
+            </button>
+            <button data-nav="stock" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="boxes" class="w-4 h-4"></i> Stock & Price
+            </button>
+            <button data-nav="khata" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="book-open" class="w-4 h-4"></i> Udhar Khata
+            </button>
+            <button data-nav="invoices" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="file-text" class="w-4 h-4"></i> Invoices
+            </button>
+            <button data-nav="warranty" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="shield-check" class="w-4 h-4"></i> Warranty
+            </button>
+            <button data-nav="settings" class="nav-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="settings" class="w-4 h-4"></i> Shop & Backup
+            </button>
+          </nav>
+
+          <!-- Status & Sync Controls -->
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="btn-install-pwa" class="hidden px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-bold flex items-center gap-1">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span class="hidden sm:inline">Install App</span>
+            </button>
+            <button id="btn-sync-now" title="Sync with Cloud" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium flex items-center gap-1.5">
+              <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              <span id="sync-label" class="hidden sm:inline">Offline Ready</span>
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-slate-300"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Backup Reminder Banner (if unbacked-up bills exist) -->
+    <div id="backup-reminder-banner" class="hidden bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs sm:text-sm text-amber-900">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0"></i>
+          <span id="backup-reminder-text" class="font-medium">You have new bills since your last JSON backup.</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="App.exportBackupJSON()" class="px-3 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs">
+            Backup Now
+          </button>
+          <button onclick="document.getElementById('backup-reminder-banner').classList.add('hidden')" class="text-amber-700 hover:text-amber-900 px-1.5 py-1 text-xs">
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Content Container -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6">
+
+      <!-- =============================================================== -->
+      <!-- SCREEN 1: DASHBOARD                                             -->
+      <!-- =============================================================== -->
+      <section id="screen-dashboard" class="screen-section space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Control Panel Dashboard</h1>
+            <p class="text-xs sm:text-sm text-slate-500">Live sales, GST, stock alerts & Udhar summary</p>
+          </div>
+          <button onclick="App.navigate('pos')" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold text-sm flex items-center gap-2 shadow-sm">
+            <i data-lucide="plus-circle" class="w-4 h-4"></i> New Quick Bill
+          </button>
+        </div>
+
+        <!-- KPI Cards -->
+        <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
+              Today's Sales <i data-lucide="indian-rupee" class="w-4 h-4 text-emerald-600"></i>
+            </div>
+            <div id="kpi-today-sales" class="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">₹0</div>
+            <div id="kpi-today-count" class="text-[11px] text-slate-400 mt-0.5">0 bills today</div>
+          </div>
+
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
+              Monthly Sales & GST <i data-lucide="trending-up" class="w-4 h-4 text-blue-600"></i>
+            </div>
+            <div id="kpi-month-sales" class="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">₹0</div>
+            <div id="kpi-month-gst" class="text-[11px] text-blue-600 font-semibold mt-0.5">GST: ₹0</div>
+          </div>
+
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
+              Total Udhar Pending <i data-lucide="book-open" class="w-4 h-4 text-rose-600"></i>
+            </div>
+            <div id="kpi-udhar-pending" class="text-xl sm:text-2xl font-extrabold text-rose-600 mt-1">₹0</div>
+            <div id="kpi-udhar-customers" class="text-[11px] text-slate-400 mt-0.5">0 customers</div>
+          </div>
+
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
+              Low-Stock Alerts <i data-lucide="alert-circle" class="w-4 h-4 text-amber-500"></i>
+            </div>
+            <div id="kpi-low-stock" class="text-xl sm:text-2xl font-extrabold text-amber-600 mt-1">0</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">SKUs at or below min</div>
+          </div>
+
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm col-span-2 lg:col-span-1">
+            <div class="text-xs font-medium text-slate-500 flex items-center justify-between">
+              Scrap Battery Stock <i data-lucide="battery-charging" class="w-4 h-4 text-purple-600"></i>
+            </div>
+            <div id="kpi-scrap-battery" class="text-xl sm:text-2xl font-extrabold text-purple-700 mt-1">0</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Old batteries collected</div>
+          </div>
+        </div>
+
+        <!-- Breakdowns & Watchlists -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <!-- Payment Mode Breakdown (Cash first) -->
+          <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <h2 class="font-bold text-slate-800 text-sm sm:text-base mb-3 flex items-center gap-2">
+              <i data-lucide="wallet" class="w-4 h-4 text-emerald-600"></i> Payment Mode Breakdown
+            </h2>
+            <div id="dash-payment-breakdown" class="space-y-2.5"></div>
+          </div>
+
+          <!-- Sales by Category -->
+          <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm lg:col-span-2">
+            <h2 class="font-bold text-slate-800 text-sm sm:text-base mb-3 flex items-center gap-2">
+              <i data-lucide="bar-chart-3" class="w-4 h-4 text-blue-600"></i> Sales by Category
+            </h2>
+            <div id="dash-category-bars" class="space-y-3"></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- Low-Stock Watchlist -->
+          <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="font-bold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                <i data-lucide="package-x" class="w-4 h-4 text-amber-600"></i> Low-Stock Watchlist
+              </h2>
+              <button onclick="App.navigate('stock')" class="text-xs font-semibold text-blue-600 hover:underline">Manage Stock →</button>
+            </div>
+            <div id="dash-low-stock-list" class="space-y-2 max-h-72 overflow-y-auto"></div>
+          </div>
+
+          <!-- Recent Invoices -->
+          <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="font-bold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                <i data-lucide="clock" class="w-4 h-4 text-slate-600"></i> Recent Invoices
+              </h2>
+              <button onclick="App.navigate('invoices')" class="text-xs font-semibold text-blue-600 hover:underline">View All →</button>
+            </div>
+            <div id="dash-recent-invoices" class="space-y-2 max-h-72 overflow-y-auto"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- SCREEN 2: QUICK BILL (POS)                                      -->
+      <!-- =============================================================== -->
+      <section id="screen-pos" class="screen-section hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Quick Bill (POS)</h1>
+            <p class="text-xs sm:text-sm text-slate-500">Search tyres, batteries, lubricants or cycle parts to bill</p>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span class="px-2.5 py-1 rounded-full bg-slate-200 font-semibold text-slate-700">
+              Next Bill: <span id="pos-next-invoice-no">DE-...</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <!-- Left: Search + Cart -->
+          <div class="lg:col-span-7 space-y-4">
+            <!-- Product Autocomplete Search -->
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm relative">
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Search Product (Brand, Model, Size, HSN)</label>
+              <div class="relative">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5"></i>
+                <input
+                  id="pos-product-search"
+                  type="text"
+                  autocomplete="off"
+                  placeholder="Type e.g. Castrol, CEAT, Exide, 90/90-12..."
+                  class="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-amber-500 focus:border-amber-500 text-sm outline-none"
+                />
+                <button id="pos-search-clear" class="hidden absolute right-3 top-3 text-slate-400 hover:text-slate-600">
+                  <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+              </div>
+              <!-- Custom Autocomplete Dropdown -->
+              <div id="pos-autocomplete-list" class="hidden absolute left-4 right-4 top-[82px] bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-72 overflow-y-auto divide-y divide-slate-100"></div>
+            </div>
+
+            <!-- Cart Items -->
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="font-bold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                  <i data-lucide="shopping-cart" class="w-4 h-4 text-amber-600"></i> Cart Items (<span id="pos-cart-count">0</span>)
+                </h2>
+                <button onclick="App.clearCart()" class="text-xs text-rose-600 hover:underline font-medium">Clear Cart</button>
+              </div>
+              <div id="pos-cart-items" class="space-y-3">
+                <div class="text-center py-8 text-slate-400 text-sm">Search and tap "+ Add" on items above to start billing.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Customer, Tax, Exchange & Payment -->
+          <div class="lg:col-span-5 space-y-4">
+            <!-- Customer Details with Custom Autocomplete -->
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <h2 class="font-bold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                <i data-lucide="user" class="w-4 h-4 text-blue-600"></i> Customer Details
+              </h2>
+
+              <div class="relative">
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Customer Name <span id="lbl-name-req" class="text-rose-500 hidden">*</span></label>
+                <input id="pos-cust-name" type="text" autocomplete="off" placeholder="Walk-in Customer (or search saved)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-amber-500 outline-none" />
+                <div id="pos-cust-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-52 overflow-y-auto divide-y divide-slate-100"></div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="relative">
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">10-Digit Mobile <span id="lbl-phone-req" class="text-rose-500 hidden">*</span></label>
+                  <input id="pos-cust-phone" type="tel" maxlength="10" autocomplete="off" placeholder="e.g. 9876543210" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-amber-500 outline-none" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Vehicle No (Optional)</label>
+                  <input id="pos-cust-vehicle" type="text" placeholder="WB 42 AB 1234" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase focus:ring-2 focus:ring-amber-500 outline-none" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Buyer GSTIN (Optional - B2B)</label>
+                <input id="pos-cust-gstin" type="text" maxlength="15" placeholder="15-char GSTIN" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase focus:ring-2 focus:ring-amber-500 outline-none" />
+              </div>
+            </div>
+
+            <!-- Billing Options & Totals -->
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-600 mb-1">Pricing Mode</label>
+                  <select id="pos-pricing-mode" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold bg-slate-50">
+                    <option value="inclusive">MRP GST Inclusive</option>
+                    <option value="exclusive">Base + GST</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-600 mb-1">Tax Split</label>
+                  <select id="pos-tax-type" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold bg-slate-50">
+                    <option value="CGST_SGST">CGST + SGST (WB)</option>
+                    <option value="IGST">IGST (Interstate)</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Old Battery Buyback / Exchange -->
+              <div class="p-3 rounded-xl bg-purple-50 border border-purple-200 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-purple-900 flex items-center gap-1.5">
+                    <i data-lucide="repeat" class="w-3.5 h-3.5"></i> Old Battery Buyback / Exchange
+                  </span>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] font-semibold text-purple-700">Old Qty</label>
+                    <input id="pos-exchange-qty" type="number" min="0" value="0" class="w-full px-2.5 py-1.5 rounded-lg border border-purple-300 text-xs bg-white" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-semibold text-purple-700">Deduction (₹)</label>
+                    <input id="pos-exchange-amt" type="number" min="0" value="0" class="w-full px-2.5 py-1.5 rounded-lg border border-purple-300 text-xs bg-white" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Payment Mode (Cash Default) -->
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">Payment Mode</label>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="pos-payment-modes">
+                  <button type="button" data-pay="Cash" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-slate-900 text-white border-slate-900">Cash</button>
+                  <button type="button" data-pay="UPI" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-white text-slate-700 border-slate-300">UPI</button>
+                  <button type="button" data-pay="Card" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-white text-slate-700 border-slate-300">Card</button>
+                  <button type="button" data-pay="Credit / Udhar" class="pay-mode-btn px-2 py-2 rounded-xl border text-xs font-bold bg-white text-slate-700 border-slate-300">Credit / Udhar</button>
+                </div>
+              </div>
+
+              <!-- Summary -->
+              <div class="border-t border-slate-200 pt-3 space-y-1.5 text-xs">
+                <div class="flex justify-between text-slate-600"><span>Taxable Value</span><span id="pos-sum-taxable">₹0.00</span></div>
+                <div id="pos-row-cgst" class="flex justify-between text-slate-600"><span>CGST</span><span id="pos-sum-cgst">₹0.00</span></div>
+                <div id="pos-row-sgst" class="flex justify-between text-slate-600"><span>SGST</span><span id="pos-sum-sgst">₹0.00</span></div>
+                <div id="pos-row-igst" class="hidden flex justify-between text-slate-600"><span>IGST</span><span id="pos-sum-igst">₹0.00</span></div>
+                <div class="flex justify-between text-slate-700 font-semibold"><span>Invoice Total</span><span id="pos-sum-grand">₹0.00</span></div>
+                <div id="pos-row-exchange" class="hidden flex justify-between text-purple-700 font-semibold"><span>Old Battery Buyback</span><span id="pos-sum-exchange">-₹0.00</span></div>
+                <div class="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
+                  <span>Net Payable</span>
+                  <span id="pos-sum-net" class="text-emerald-700">₹0.00</span>
+                </div>
+              </div>
+
+              <button id="btn-generate-bill" onclick="App.generateInvoice()" class="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 font-extrabold text-sm shadow-sm flex items-center justify-center gap-2">
+                <i data-lucide="check-circle" class="w-4 h-4"></i> Save & Generate GST Bill
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- SCREEN 3: STOCK & PRICE CONTROL (3 Sub-Views)                   -->
+      <!-- =============================================================== -->
+      <section id="screen-stock" class="screen-section hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Stock & Price Control</h1>
+            <p class="text-xs sm:text-sm text-slate-500">Manage inventory, bulk-edit prices, and log distributor bills</p>
+          </div>
+          <button onclick="App.openAddItemModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5">
+            <i data-lucide="plus" class="w-4 h-4"></i> Add New SKU
+          </button>
+        </div>
+
+        <!-- 3 Sub-View Tabs -->
+        <div class="flex gap-2 border-b border-slate-200 pb-2 overflow-x-auto no-scrollbar">
+          <button data-stock-tab="cards" class="stock-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0">Inventory Cards</button>
+          <button data-stock-tab="bulk" class="stock-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">Bulk Price Editor</button>
+          <button data-stock-tab="distributor" class="stock-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 shrink-0">Distributor Log</button>
+        </div>
+
+        <!-- Sub-view 1: Inventory Cards -->
+        <div id="stock-view-cards" class="space-y-3">
+          <div class="flex flex-wrap gap-2">
+            <input id="stock-filter-search" type="text" placeholder="Filter by brand, model, size, HSN..." class="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-amber-500" />
+            <select id="stock-filter-category" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium">
+              <option value="ALL">All Categories</option>
+            </select>
+          </div>
+          <div id="stock-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+        </div>
+
+        <!-- Sub-view 2: Bulk Price Editor -->
+        <div id="stock-view-bulk" class="hidden space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-2xl border border-slate-200">
+            <span class="text-xs text-slate-600 font-medium">Edit MRP, GST %, and Min Alert across SKUs, then click Save All.</span>
+            <button onclick="App.saveBulkPrices()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5">
+              <i data-lucide="save" class="w-4 h-4"></i> Save All Changes
+            </button>
+          </div>
+          <!-- Desktop Table -->
+          <div class="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
+                <tr>
+                  <th class="px-4 py-3">Item / Variant</th>
+                  <th class="px-3 py-3">HSN</th>
+                  <th class="px-3 py-3">Stock</th>
+                  <th class="px-3 py-3 w-28">MRP (₹)</th>
+                  <th class="px-3 py-3 w-24">GST %</th>
+                  <th class="px-3 py-3 w-24">Min Alert</th>
+                </tr>
+              </thead>
+              <tbody id="bulk-editor-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+          <!-- Mobile Stacked Cards -->
+          <div id="bulk-editor-mobile" class="md:hidden space-y-2.5"></div>
+        </div>
+
+        <!-- Sub-view 3: Distributor Log -->
+        <div id="stock-view-distributor" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <form id="distributor-form" onsubmit="App.submitDistributorLog(event)" class="lg:col-span-5 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+            <h2 class="font-bold text-slate-800 text-sm sm:text-base">Record Distributor Stock-In</h2>
+
+            <div class="relative">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Distributor / Supplier Name *</label>
+              <input id="dist-supplier-name" type="text" autocomplete="off" required placeholder="Type or select supplier..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-amber-500" />
+              <div id="dist-supplier-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-48 overflow-y-auto divide-y divide-slate-100"></div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Supplier Bill / Invoice No *</label>
+              <input id="dist-bill-no" type="text" required placeholder="e.g. SUP-2026-041" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-amber-500" />
+            </div>
+
+            <div class="relative">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Item / Variant *</label>
+              <input id="dist-item-search" type="text" autocomplete="off" required placeholder="Search item to restock..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-amber-500" />
+              <input id="dist-item-id" type="hidden" />
+              <div id="dist-item-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-52 overflow-y-auto divide-y divide-slate-100"></div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Qty Added *</label>
+                <input id="dist-qty" type="number" min="1" required value="1" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Buy Rate (₹)</label>
+                <input id="dist-buy-rate" type="number" min="0" step="0.01" required value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Sell MRP (₹)</label>
+                <input id="dist-sell-mrp" type="number" min="0" step="0.01" required value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+            </div>
+
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+              + Add Stock & Save Log
+            </button>
+          </form>
+
+          <div class="lg:col-span-7 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <h2 class="font-bold text-slate-800 text-sm sm:text-base mb-3">Recent Purchase Entries</h2>
+            <div id="distributor-log-list" class="space-y-2.5 max-h-[480px] overflow-y-auto"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- SCREEN 4: CUSTOMER UDHAR KHATA                                  -->
+      <!-- =============================================================== -->
+      <section id="screen-khata" class="screen-section hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Customer Udhar Khata</h1>
+            <p class="text-xs sm:text-sm text-slate-500">Grouped credit ledger, partial/full payments & WhatsApp reminders</p>
+          </div>
+          <input id="khata-search" type="text" placeholder="Search customer name or phone..." class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm w-full sm:w-64 outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+
+        <div id="khata-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- SCREEN 5: INVOICES REGISTER                                     -->
+      <!-- =============================================================== -->
+      <section id="screen-invoices" class="screen-section hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Invoices Register</h1>
+            <p class="text-xs sm:text-sm text-slate-500">Search bills, print A5/A4 tax invoices, share on WhatsApp, or export GST CSV</p>
+          </div>
+          <button onclick="App.exportGSTCSV()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Export GST CSV
+          </button>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          <input id="invoice-search" type="text" placeholder="Search by Invoice No, Customer, Phone, Vehicle..." class="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-amber-500" />
+          <select id="invoice-status-filter" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium">
+            <option value="ALL">All Status</option>
+            <option value="Paid">Paid</option>
+            <option value="Pending">Pending / Udhar</option>
+          </select>
+        </div>
+
+        <div id="invoices-list" class="space-y-3"></div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- SCREEN 6: DIGITAL BATTERY WARRANTY REGISTER                     -->
+      <!-- =============================================================== -->
+      <section id="screen-warranty" class="screen-section hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Digital Battery Warranty Register</h1>
+            <p class="text-xs sm:text-sm text-slate-500">Verify battery warranty status by Serial Number, Phone, or Customer Name</p>
+          </div>
+          <input id="warranty-search" type="text" placeholder="Search Serial No, Phone, or Name..." class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm w-full sm:w-72 outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+
+        <div id="warranty-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- SCREEN 7: SHOP & BACKUP                                         -->
+      <!-- =============================================================== -->
+      <section id="screen-settings" class="screen-section hidden space-y-4">
+        <div>
+          <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Shop Profile, Cloud Sync & Backup</h1>
+          <p class="text-xs sm:text-sm text-slate-500">Configure M/S DUTTA ENTERPRISE details, Supabase sync & offline storage</p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- Shop Profile Form -->
+          <form id="shop-profile-form" onsubmit="App.saveShopProfile(event)" class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+            <h2 class="font-bold text-slate-800 text-base flex items-center gap-2">
+              <i data-lucide="store" class="w-4 h-4 text-amber-600"></i> Shop Profile & GST Defaults
+            </h2>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Shop Name</label>
+              <input id="set-shop-name" type="text" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">GSTIN (15-char)</label>
+                <input id="set-gstin" type="text" maxlength="15" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Shop Phone (10-digit)</label>
+                <input id="set-phone" type="tel" maxlength="10" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Shop Address</label>
+              <textarea id="set-address" rows="2" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"></textarea>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">State & Code</label>
+                <input id="set-state" type="text" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Bill Prefix</label>
+                <input id="set-prefix" type="text" maxlength="6" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs uppercase" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Print Size</label>
+                <select id="set-print-size" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold">
+                  <option value="A5">A5 (Default)</option>
+                  <option value="A4">A4</option>
+                </select>
+              </div>
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+              Save Shop Profile
+            </button>
+          </form>
+
+          <!-- Storage, Backup & Supabase Sync -->
+          <div class="space-y-4">
+            <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <h2 class="font-bold text-slate-800 text-base flex items-center gap-2">
+                <i data-lucide="hard-drive" class="w-4 h-4 text-emerald-600"></i> Offline Storage & JSON Backup
+              </h2>
+              <div id="storage-status-box" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                Checking persistent storage...
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="App.lockPersistentStorage()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs flex items-center gap-1.5">
+                  <i data-lucide="lock" class="w-3.5 h-3.5"></i> Lock Persistent Storage
+                </button>
+                <button onclick="App.exportBackupJSON()" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold text-xs flex items-center gap-1.5">
+                  <i data-lucide="download" class="w-3.5 h-3.5"></i> Export JSON Backup
+                </button>
+                <label class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer">
+                  <i data-lucide="upload" class="w-3.5 h-3.5"></i> Import JSON Backup
+                  <input type="file" accept=".json" onchange="App.importBackupJSON(event)" class="hidden" />
+                </label>
+              </div>
+            </div>
+
+            <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <h2 class="font-bold text-slate-800 text-base flex items-center gap-2">
+                <i data-lucide="cloud" class="w-4 h-4 text-sky-600"></i> Supabase Cloud Sync
+              </h2>
+              <p class="text-xs text-slate-500">Run <code>supabase-schema.sql</code> in Supabase SQL Editor, then paste your Project URL and Anon Key below.</p>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Supabase Project URL</label>
+                <input id="set-sb-url" type="url" placeholder="https://xxxx.supabase.co" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Supabase Anon Public Key</label>
+                <input id="set-sb-key" type="password" placeholder="eyJhbGciOi..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="App.saveSupabaseCredentials()" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs">
+                  Save & Connect
+                </button>
+                <button onclick="App.syncWithCloud(true)" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs">
+                  Pull & Merge from Cloud
+                </button>
+                <button onclick="App.pushAllToCloud()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs">
+                  Push All Local to Cloud
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile 7-Tab Bottom Bar -->
+    <nav id="mobile-nav" class="lg:hidden fixed bottom-0 left-0 right-0 bg-slate-900 text-slate-300 border-t border-slate-800 z-40 pb-[var(--sab)]">
+      <div class="grid grid-cols-7 h-16">
+        <button data-nav="dashboard" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+          <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+          <span>Home</span>
+        </button>
+        <button data-nav="pos" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+          <i data-lucide="receipt" class="w-4 h-4"></i>
+          <span>Bill</span>
+        </button>
+        <button data-nav="stock" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+          <i data-lucide="boxes" class="w-4 h-4"></i>
+          <span>Stock</span>
+        </button>
+        <button data-nav="khata" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+          <i data-lucide="book-open" class="w-4 h-4"></i>
+          <span>Khata</span>
+        </button>
+        <button data-nav="invoices" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+          <i data-lucide="file-text" class="w-4 h-4"></i>
+          <span>Bills</span>
+        </button>
+        <button data-nav="warranty" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+          <i data-lucide="shield-check" class="w-4 h-4"></i>
+          <span>Warr</span>
+        </button>
+        <button data-nav="settings" class="mob-nav-btn flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium">
+          <i data-lucide="settings" class="w-4 h-4"></i>
+          <span>Shop</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODALS BACKDROP                                                       -->
+  <!-- ===================================================================== -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div id="modal-content" class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6"></div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- TOAST CONTAINER                                                       -->
+  <!-- ===================================================================== -->
+  <div id="toast-container" class="fixed top-16 right-4 z-50 space-y-2 max-w-xs w-full pointer-events-none"></div>
+
+  <!-- ===================================================================== -->
+  <!-- PRINT AREA (A5 / A4 GST TAX INVOICE)                                  -->
+  <!-- ===================================================================== -->
+  <div id="print-area"></div>
+
+  <!-- Scripts -->
+  <script src="./js/supabase-sync.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
