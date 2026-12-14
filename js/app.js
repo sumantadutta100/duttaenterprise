@@ -1662,6 +1662,53 @@
     showToast('New SKU added!', 'success');
   }
 
+  function exportStockSummaryCSV() {
+    if (state.products.length === 0) {
+      showToast('No stock items to export.', 'warning');
+      return;
+    }
+    const headers = ['Category', 'Brand', 'Model Name', 'Size / Variant', 'HSN', 'GST %', 'Buy Rate (INR)', 'MRP (INR)', 'Stock Qty', 'Min Alert', 'Buy Value (INR)', 'MRP Value (INR)', 'Status'];
+    let totalQty = 0, totalBuyVal = 0, totalMrpVal = 0;
+
+    const rows = state.products.map((p) => {
+      const qty = Number(p.stock || 0);
+      const buy = Number(p.buy_rate || 0);
+      const mrp = Number(p.mrp || 0);
+      const buyVal = Number((qty * buy).toFixed(2));
+      const mrpVal = Number((qty * mrp).toFixed(2));
+      totalQty += qty;
+      totalBuyVal += buyVal;
+      totalMrpVal += mrpVal;
+      const status = qty <= Number(p.min_alert || 0) ? 'LOW STOCK' : 'OK';
+      const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+      return [
+        csvEsc(p.category),
+        csvEsc(p.brand),
+        csvEsc(p.model_name),
+        csvEsc(p.size_spec),
+        csvEsc(p.hsn),
+        p.gst_rate,
+        buy.toFixed(2),
+        mrp.toFixed(2),
+        qty,
+        p.min_alert,
+        buyVal.toFixed(2),
+        mrpVal.toFixed(2),
+        status
+      ];
+    });
+
+    rows.push([
+      '"TOTAL"', '""', '""', '""', '""', '', '', '',
+      totalQty, '', totalBuyVal.toFixed(2), totalMrpVal.toFixed(2), `Scrap Battery: ${state.shop.scrap_battery_stock || 0}`
+    ]);
+
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    downloadFile(csv, `Dutta_Enterprise_Stock_Summary_${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv');
+    showToast('Stock & Price Summary CSV exported!', 'success');
+  }
+
   function openStockInModal(productId) {
     const p = state.products.find((x) => x.id === productId);
     if (!p) return;
@@ -2324,6 +2371,7 @@
     checkDuplicateSKU,
     submitNewItem,
     openStockInModal,
+    exportStockSummaryCSV,
     submitQuickStockIn,
     saveBulkPrices,
     selectDistItem,

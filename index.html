@@ -423,9 +423,14 @@
             <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Stock & Price Control</h1>
             <p class="text-xs sm:text-sm text-slate-500">Manage inventory, bulk-edit prices, and log distributor bills</p>
           </div>
-          <button onclick="App.openAddItemModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5">
-            <i data-lucide="plus" class="w-4 h-4"></i> Add New SKU
-          </button>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="App.exportStockSummaryCSV()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Export Summary
+            </button>
+            <button onclick="App.openAddItemModal()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5">
+              <i data-lucide="plus" class="w-4 h-4"></i> Add New SKU
+            </button>
+          </div>
         </div>
 
         <!-- 3 Sub-View Tabs -->
