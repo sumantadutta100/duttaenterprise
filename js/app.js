@@ -1244,6 +1244,23 @@
         <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
       </div>
       <form onsubmit="App.submitNewItem(event)" class="space-y-3">
+        <!-- Image Upload to Autofill -->
+        <div class="p-3 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/70 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <label for="add-sku-image" class="flex items-center gap-2.5 cursor-pointer flex-1 min-w-0">
+              <div class="w-10 h-10 rounded-lg bg-amber-500 text-slate-900 flex items-center justify-center shrink-0">
+                <i data-lucide="camera" class="w-5 h-5"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-slate-900">Upload Product / Label Image to Autofill</div>
+                <div class="text-[11px] text-slate-600 truncate">Tap to snap photo or choose image (tyre, battery, oil bottle)</div>
+              </div>
+            </label>
+            <img id="add-sku-preview" src="" alt="Preview" class="hidden w-12 h-12 rounded-lg object-cover border border-amber-300 shrink-0" />
+          </div>
+          <input id="add-sku-image" type="file" accept="image/*" capture="environment" onchange="App.handleSkuImageUpload(event)" class="hidden" />
+          <div id="add-sku-ocr-status" class="hidden text-[11px] font-semibold text-amber-900 bg-white/80 px-2.5 py-1.5 rounded-lg border border-amber-200"></div>
+        </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Category</label>
           <select id="add-cat" onchange="App.onAddCatChange()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">${catOpts}</select>
@@ -1295,6 +1312,144 @@
       </form>
     `);
     onAddCatChange();
+  }
+
+  // =========================================================================
+  // IMAGE UPLOAD + OCR AUTOFILL FOR ADD NEW SKU
+  // =========================================================================
+  function loadTesseractOnce() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+      s.onload = () => resolve(window.Tesseract);
+      s.onerror = () => reject(new Error('OCR library unavailable offline'));
+      document.head.appendChild(s);
+    });
+  }
+
+  function parseProductText(rawText) {
+    const clean = (rawText || '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const lower = clean.toLowerCase();
+
+    // 1. Detect Category
+    let category = null;
+    if (/(exide|amaron|luminous|sf sonic|battery|12v|\d+\s*ah|xltz)/i.test(clean)) {
+      category = 'Two-Wheeler Battery';
+    } else if (/(castrol|motul|servo|gulf|shell|valvoline|engine oil|lubricant|4t|20w-?40|20w-?50|10w-?30|900\s*ml|1\s*l\b)/i.test(clean)) {
+      category = 'Engine Oil / Lubricants';
+    } else if (/(tube|401390|401320)/i.test(clean)) {
+      category = 'Inner Tube';
+    } else if (/(cycle tyre|bicycle|28x|26x|24x|20x|401150)/i.test(clean)) {
+      category = 'Cycle Tyre';
+    } else if (/(chain|pedal|brake|lock|bell|spoke|carrier|87149910)/i.test(clean)) {
+      category = 'Cycle Spare Parts & Tools';
+    } else if (/(ceat|mrf|tvs|apollo|ralco|tyre|tire|milaze|zapper|zoom|40114010|\d{2,3}\/\d{2,3}-\d{2}|\d\.\d{2}-\d{2})/i.test(clean)) {
+      category = 'Bike / Scooter Tyre';
+    }
+
+    // 2. Detect Brand
+    const knownBrands = ['CEAT', 'MRF', 'TVS', 'Apollo', 'Ralco', 'Castrol', 'Motul', 'Servo', 'Gulf', 'Shell', 'Valvoline', 'Exide', 'Amaron', 'Luminous', 'SF Sonic', 'Rolon', 'Hero', 'Link'];
+    let brand = '';
+    for (const b of knownBrands) {
+      if (lower.includes(b.toLowerCase())) {
+        brand = b;
+        break;
+      }
+    }
+
+    // 3. Detect Size / Variant
+    let size = '';
+    const sizePatterns = [
+      /\b\d{2,3}\/\d{2,3}\s*[-xX]\s*\d{2}\b/,          // 90/90-12
+      /\b\d\.\d{2}\s*[-xX]\s*\d{2}\b/,                  // 2.75-18
+      /\b\d{2}\s*[xX]\s*\d(?:\.\d+)?\b/,                // 28x1.5
+      /\b12\s*v\s*\d+\s*ah\b/i,                         // 12V 4Ah
+      /\b\d+(?:\.\d+)?\s*(?:ml|l|ltr|litre|links)\b/i   // 900ml, 1L, 112 Links
+    ];
+    for (const rx of sizePatterns) {
+      const m = clean.match(rx);
+      if (m) {
+        size = m[0].replace(/\s+/g, '');
+        break;
+      }
+    }
+
+    // 4. Detect MRP
+    let mrp = null;
+    const mrpMatch = clean.match(/(?:mrp|rs\.?|inr|₹)\s*[:.-]?\s*(\d{2,5}(?:,\d{3})*(?:\.\d{1,2})?)/i);
+    if (mrpMatch) {
+      mrp = Number(mrpMatch[1].replace(/,/g, ''));
+    }
+
+    // 5. Detect HSN (6 or 8 digits)
+    let hsn = '';
+    const hsnMatch = clean.match(/\b(40114010|401150|401390|401320|850710|271019|34039900|87149910)\b/);
+    if (hsnMatch) hsn = hsnMatch[1];
+
+    // 6. Build Model Name from remaining meaningful tokens
+    let model = clean
+      .replace(/\.(jpg|jpeg|png|webp|heic)$/i, '')
+      .replace(/(?:mrp|rs\.?|inr|₹)\s*[:.-]?\s*\d{2,5}(?:,\d{3})*(?:\.\d{1,2})?/gi, '')
+      .replace(/\b(40114010|401150|401390|401320|850710|271019|34039900|87149910)\b/g, '');
+    if (brand) model = model.replace(new RegExp(`\\b${brand}\\b`, 'i'), '');
+    if (size) model = model.replace(new RegExp(size.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '');
+    model = model.replace(/[^A-Za-z0-9\s/-]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (model.length > 36) model = model.slice(0, 36).trim();
+
+    return { category, brand, model, size, mrp, hsn };
+  }
+
+  function applyParsedSkuFields(parsed) {
+    if (parsed.category) {
+      document.getElementById('add-cat').value = parsed.category;
+      onAddCatChange();
+    }
+    if (parsed.hsn) document.getElementById('add-hsn').value = parsed.hsn;
+    if (parsed.brand) document.getElementById('add-brand').value = parsed.brand;
+    if (parsed.model) document.getElementById('add-model').value = parsed.model;
+    if (parsed.size) document.getElementById('add-size').value = parsed.size;
+    if (parsed.mrp && parsed.mrp > 0) document.getElementById('add-mrp').value = parsed.mrp;
+    checkDuplicateSKU();
+  }
+
+  async function handleSkuImageUpload(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+
+    const preview = document.getElementById('add-sku-preview');
+    const statusBox = document.getElementById('add-sku-ocr-status');
+    const reader = new FileReader();
+
+    reader.onload = async () => {
+      preview.src = reader.result;
+      preview.classList.remove('hidden');
+      statusBox.classList.remove('hidden');
+      statusBox.textContent = 'Scanning product label...';
+
+      // Fast baseline parse from filename
+      const baseName = file.name.replace(/\.[^.]+$/, '');
+      const baseParsed = parseProductText(baseName);
+      applyParsedSkuFields(baseParsed);
+
+      if (navigator.onLine) {
+        try {
+          const Tesseract = await loadTesseractOnce();
+          const result = await Tesseract.recognize(reader.result, 'eng');
+          const ocrText = (result && result.data && result.data.text) ? result.data.text : '';
+          const combined = parseProductText(`${ocrText} ${baseName}`);
+          applyParsedSkuFields(combined);
+          statusBox.textContent = ocrText.trim()
+            ? 'Autofilled from image label! Please review fields before saving.'
+            : 'Image attached. Could not read clear text — please verify fields.';
+        } catch (err) {
+          statusBox.textContent = 'Image attached (OCR unavailable). Parsed filename — please verify fields.';
+        }
+      } else {
+        statusBox.textContent = 'Offline mode: Image attached & filename parsed — please verify fields.';
+      }
+    };
+    reader.readAsDataURL(file);
   }
 
   function onAddCatChange() {
@@ -2036,6 +2191,7 @@
     selectCustomer,
     generateInvoice,
     openAddItemModal,
+    handleSkuImageUpload,
     onAddCatChange,
     checkDuplicateSKU,
     submitNewItem,
