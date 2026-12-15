@@ -173,6 +173,16 @@
     await idbPut('sync_queue', item);
   }
 
+  function sanitizeForSupabase(table, record) {
+    if (table === 'customers' && record) {
+      return {
+        ...record,
+        email: record.email && String(record.email).trim() ? String(record.email).trim().toLowerCase() : null
+      };
+    }
+    return record;
+  }
+
   async function saveRecord(table, record) {
     const stamped = {
       ...record,
@@ -182,7 +192,7 @@
 
     if (navigator.onLine && isSupabaseConfigured()) {
       try {
-        await supabaseRequest(table, 'POST', stamped);
+        await supabaseRequest(table, 'POST', sanitizeForSupabase(table, stamped));
         return { synced: true, record: stamped };
       } catch (err) {
         console.warn('Cloud sync failed, queued offline:', err.message);
@@ -227,7 +237,7 @@
         if (item.action === 'delete') {
           await supabaseRequest(item.table, 'DELETE', null, `?id=eq.${encodeURIComponent(item.record.id)}`);
         } else {
-          await supabaseRequest(item.table, 'POST', item.record);
+          await supabaseRequest(item.table, 'POST', sanitizeForSupabase(item.table, item.record));
         }
         await idbDelete('sync_queue', item.id);
         flushed++;
@@ -271,7 +281,7 @@
     for (const table of tables) {
       const rows = await idbGetAll(table);
       if (rows.length > 0) {
-        await supabaseRequest(table, 'POST', rows);
+        await supabaseRequest(table, 'POST', rows.map((r) => sanitizeForSupabase(table, r)));
       }
     }
     await idbClear('sync_queue');

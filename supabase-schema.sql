@@ -179,9 +179,13 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE shop_settings, products, customers
 -- Ensure new columns exist if tables were created from an earlier version
 ALTER TABLE products ADD COLUMN IF NOT EXISTS supplier_name TEXT DEFAULT '';
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS party_id TEXT DEFAULT '';
-ALTER TABLE customers ADD COLUMN IF NOT EXISTS email TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS email TEXT DEFAULT NULL;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT DEFAULT '';
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_date TEXT DEFAULT '';
+
+-- Allow multiple customers with no email while keeping non-empty emails unique
+ALTER TABLE customers DROP CONSTRAINT IF EXISTS customers_email_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_email_unique ON customers(email) WHERE email IS NOT NULL AND email <> '';
 
 -- ============================================================================
 -- PRE-RELEASE DATABASE RESET (Optional: run in Supabase SQL Editor to clear
