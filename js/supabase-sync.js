@@ -18,6 +18,10 @@
   ];
 
   const CONFIG_KEY = 'dutta_supabase_config';
+  const DEFAULT_SUPABASE = {
+    url: 'https://ruxxavjsnlcpxvdhiiok.supabase.co',
+    anonKey: 'sb_publishable_FImQMKcPjynfUBzK1IxhDA_s_pWcf5-'
+  };
 
   let dbInstance = null;
 
@@ -100,14 +104,14 @@
   function getSupabaseConfig() {
     try {
       const raw = localStorage.getItem(CONFIG_KEY);
-      if (!raw) return { url: '', anonKey: '' };
+      if (!raw) return { ...DEFAULT_SUPABASE };
       const parsed = JSON.parse(raw);
       return {
-        url: (parsed.url || '').trim().replace(/\/+$/, ''),
-        anonKey: (parsed.anonKey || '').trim()
+        url: (parsed.url || DEFAULT_SUPABASE.url).trim().replace(/\/+$/, ''),
+        anonKey: (parsed.anonKey || DEFAULT_SUPABASE.anonKey).trim()
       };
     } catch {
-      return { url: '', anonKey: '' };
+      return { ...DEFAULT_SUPABASE };
     }
   }
 
@@ -133,9 +137,11 @@
     const endpoint = `${cfg.url}/rest/v1/${table}${query}`;
     const headers = {
       apikey: cfg.anonKey,
-      Authorization: `Bearer ${cfg.anonKey}`,
       'Content-Type': 'application/json'
     };
+    if (cfg.anonKey.startsWith('eyJ')) {
+      headers.Authorization = `Bearer ${cfg.anonKey}`;
+    }
     if (method === 'POST') {
       headers['Prefer'] = 'resolution=merge-duplicates,return=representation';
     } else if (method === 'PATCH') {

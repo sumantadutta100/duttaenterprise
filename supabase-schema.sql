@@ -59,6 +59,7 @@ CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand);
 -- 3. Customers (Udhar Khata & Auto-fill Directory)
 CREATE TABLE IF NOT EXISTS customers (
   id TEXT PRIMARY KEY,
+  party_id TEXT DEFAULT '',
   name TEXT NOT NULL,
   phone TEXT NOT NULL UNIQUE,
   email TEXT DEFAULT '',
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   payment_mode TEXT NOT NULL DEFAULT 'Cash',       -- 'Cash' | 'UPI' | 'Card' | 'Credit / Udhar'
   payment_status TEXT NOT NULL DEFAULT 'Paid',     -- 'Paid' | 'Pending' | 'Partial'
   paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  paid_date TEXT DEFAULT '',
   items JSONB NOT NULL DEFAULT '[]'::jsonb,
   taxable_total NUMERIC(12,2) NOT NULL DEFAULT 0,
   cgst_total NUMERIC(12,2) NOT NULL DEFAULT 0,
