@@ -172,6 +172,17 @@ CREATE POLICY "Allow all on warranties" ON warranties FOR ALL USING (true) WITH 
 DROP POLICY IF EXISTS "Allow all on purchases" ON purchases;
 CREATE POLICY "Allow all on purchases" ON purchases FOR ALL USING (true) WITH CHECK (true);
 
+-- Grant table privileges to anon & authenticated roles (required by PostgREST)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE shop_settings, products, customers, invoices, warranties, purchases TO anon, authenticated;
+
+-- Ensure new columns exist if tables were created from an earlier version
+ALTER TABLE products ADD COLUMN IF NOT EXISTS supplier_name TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS party_id TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS email TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT DEFAULT '';
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_date TEXT DEFAULT '';
+
 -- ============================================================================
 -- PRE-RELEASE DATABASE RESET (Optional: run in Supabase SQL Editor to clear
 -- all test transactions before live shop launch)
