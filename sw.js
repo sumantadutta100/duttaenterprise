@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dutta-enterprise-pos-v52';
+const CACHE_NAME = 'dutta-enterprise-pos-v53';
 const APP_SHELL = [
   './',
   './index.html',

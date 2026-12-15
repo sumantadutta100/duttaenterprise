@@ -5451,6 +5451,64 @@
     e.target.value = '';
   }
 
+  function resetDatabaseToPreRelease() {
+    openModal(`
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-bold text-rose-700">Set Database to Pre-Release?</h2>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
+      </div>
+      <p class="text-xs sm:text-sm text-slate-700 mb-3">
+        This will clear all test <b>Invoices</b>, <b>Customers / Udhar Khata</b>, <b>Battery Warranties</b>, <b>Distributor Logs</b>, and reset <b>Scrap Battery Stock</b> to <b>0</b>.
+      </p>
+      <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 mb-4 cursor-pointer">
+        <input id="prerelease-keep-seed" type="checkbox" checked class="w-4 h-4 accent-amber-500" />
+        <span>Reset Stock to clean 12 Starter SKUs (uncheck for 0 SKUs)</span>
+      </label>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" onclick="App.confirmResetPreRelease()" class="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs">
+          Yes, Reset to Pre-Release
+        </button>
+        <button type="button" onclick="App.closeModal()" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs">
+          No, Cancel
+        </button>
+      </div>
+    `);
+  }
+
+  async function confirmResetPreRelease() {
+    return withActionLock('reset-prerelease', async () => {
+      const keepSeed = Boolean(document.getElementById('prerelease-keep-seed')?.checked);
+      const storesToClear = ['products', 'customers', 'invoices', 'warranties', 'purchases', 'sync_queue'];
+      for (const s of storesToClear) {
+        await DuttaSync.idbClear(s);
+      }
+      localStorage.removeItem('dutta_distributors_meta');
+
+      state.shop = {
+        ...state.shop,
+        scrap_battery_stock: 0,
+        last_backup_at: null
+      };
+      await DuttaSync.saveRecord('shop_settings', state.shop);
+
+      if (keepSeed) {
+        for (const p of SEED_PRODUCTS) {
+          await DuttaSync.saveRecord('products', { ...p });
+        }
+      }
+
+      clearCart();
+      await loadAllFromIDB();
+      applyShopHeader();
+      updateNextInvoiceLabel();
+      closeModal();
+      renderAll();
+      checkBackupReminder();
+      updateStorageStatusBox();
+      showToast('Database set to clean Pre-Release state!', 'success');
+    });
+  }
+
   function saveSupabaseCredentials() {
     const url = document.getElementById('set-sb-url').value;
     const key = document.getElementById('set-sb-key').value;
@@ -5628,6 +5686,8 @@
     lockPersistentStorage,
     exportBackupJSON,
     importBackupJSON,
+    resetDatabaseToPreRelease,
+    confirmResetPreRelease,
     saveSupabaseCredentials,
     syncWithCloud,
     pushAllToCloud,

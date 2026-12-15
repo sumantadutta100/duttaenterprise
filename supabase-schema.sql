@@ -169,3 +169,10 @@ CREATE POLICY "Allow all on warranties" ON warranties FOR ALL USING (true) WITH 
 
 DROP POLICY IF EXISTS "Allow all on purchases" ON purchases;
 CREATE POLICY "Allow all on purchases" ON purchases FOR ALL USING (true) WITH CHECK (true);
+
+-- ============================================================================
+-- PRE-RELEASE DATABASE RESET (Optional: run in Supabase SQL Editor to clear
+-- all test transactions before live shop launch)
+-- ============================================================================
+-- TRUNCATE TABLE invoices, warranties, purchases, customers, products RESTART IDENTITY CASCADE;
+-- UPDATE shop_settings SET scrap_battery_stock = 0, last_backup_at = NULL WHERE id = 'default';
