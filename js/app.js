@@ -5411,12 +5411,16 @@
     showToast(res.persisted ? 'Persistent storage locked!' : 'Browser declined persistent storage lock.', res.persisted ? 'success' : 'warning');
   }
 
-  function checkBackupReminder() {
-    const last = state.shop.last_backup_at ? new Date(state.shop.last_backup_at).getTime() : 0;
-    const newBills = state.invoices.filter((inv) => new Date(inv.date_iso).getTime() > last).length;
+  async function checkBackupReminder() {
+    const lastJson = state.shop.last_backup_at ? new Date(state.shop.last_backup_at).getTime() : 0;
+    const lastCloud = localStorage.getItem('dutta_last_cloud_sync') ? new Date(localStorage.getItem('dutta_last_cloud_sync')).getTime() : 0;
+    const queue = await DuttaSync.idbGetAll('sync_queue');
+    const isCloudClean = navigator.onLine && DuttaSync.isSupabaseConfigured() && queue.length === 0;
+    const effectiveLast = isCloudClean ? Math.max(lastJson, lastCloud) : lastJson;
+    const newBills = state.invoices.filter((inv) => new Date(inv.date_iso).getTime() > effectiveLast).length;
     const banner = document.getElementById('backup-reminder-banner');
-    if (newBills > 0) {
-      document.getElementById('backup-reminder-text').textContent = `Daily Backup Reminder: ${newBills} new bill${newBills === 1 ? '' : 's'} created since your last JSON backup.`;
+    if (newBills > 0 && !isCloudClean) {
+      document.getElementById('backup-reminder-text').textContent = `Daily Backup Reminder: ${newBills} new bill${newBills === 1 ? '' : 's'} created since your last backup.`;
       banner.classList.remove('hidden');
     } else {
       banner.classList.add('hidden');
@@ -5529,9 +5533,11 @@
     }
     try {
       await DuttaSync.pullFromSupabase();
+      localStorage.setItem('dutta_last_cloud_sync', new Date().toISOString());
       await loadAllFromIDB();
       applyShopHeader();
       renderAll();
+      checkBackupReminder();
       updateSyncStatusUI();
       if (manual) showToast('Cloud sync complete!', 'success');
     } catch (err) {
@@ -5542,6 +5548,8 @@
   async function pushAllToCloud() {
     try {
       await DuttaSync.pushAllToSupabase();
+      localStorage.setItem('dutta_last_cloud_sync', new Date().toISOString());
+      checkBackupReminder();
       showToast('All local data pushed to Supabase!', 'success');
     } catch (err) {
       showToast('Push failed: ' + err.message, 'error');
